@@ -25,6 +25,7 @@ type channel struct {
 }
 
 type member struct {
+	Blocked bool   `json:"blocked"`
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Channel int    `json:"channel"`
@@ -32,6 +33,8 @@ type member struct {
 }
 
 type session struct {
+	direct        *directSocket
+	mobile        bool
 	voiceRevision uint64
 	member
 	seen time.Time
@@ -108,6 +111,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	for key, s := range a.sessions {
 		if now.Sub(s.seen) > 45*time.Second {
+			a.revoke(s)
 			delete(a.sessions, key)
 		}
 	}
@@ -117,6 +121,30 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		self.seen = now
 	}
 	switch r.URL.Path {
+	case "/api/direct-policy":
+		if self == nil || !self.Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		if input.Action != "block" && input.Action != "allow" {
+			http.Error(w, "invalid action", 400)
+			return
+		}
+		var peer *session
+		for _, s := range a.sessions {
+			if s.ID == input.Member {
+				peer = s
+				break
+			}
+		}
+		if peer == nil {
+			http.Error(w, "成员已离线", 404)
+			return
+		}
+		peer.Blocked = input.Action == "block"
+		if peer.Blocked {
+			detachDirect(peer)
+		}
 	case "/api/channel":
 		if self == nil || !self.Admin {
 			http.Error(w, "需要管理员权限", 403)
@@ -159,10 +187,12 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if self != nil {
+			a.revoke(self)
 			delete(a.sessions, key)
 		}
 		key = randomID()
 		self = &session{member: member{ID: randomID(), Name: string(name), Channel: 1, Admin: admin}, seen: now}
+		self.mobile = isMobile(r.UserAgent())
 		a.sessions[key] = self
 		json.NewEncoder(w).Encode(map[string]string{"token": key})
 		return
@@ -173,6 +203,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/api/leave" {
+			a.revoke(self)
 			delete(a.sessions, key)
 			w.WriteHeader(204)
 			return
@@ -207,6 +238,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if target.Channel != input.Channel {
+			a.revoke(target)
 			target.Channel = input.Channel
 			target.voiceRevision++
 		}
@@ -264,6 +296,12 @@ func main() {
 		}
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/direct", a.directSignal)
+	if a.media != nil {
+		mux.HandleFunc("/rtc", a.signal)
+		mux.HandleFunc("/rtc/", a.signal)
+		go a.expireSessions()
+	}
 	mux.HandleFunc("/api/", a.api)
 	mux.HandleFunc("/lab/tree-ui.mjs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
