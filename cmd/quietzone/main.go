@@ -108,6 +108,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	for key, s := range a.sessions {
 		if now.Sub(s.seen) > 45*time.Second {
+			a.revoke(s)
 			delete(a.sessions, key)
 		}
 	}
@@ -159,6 +160,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if self != nil {
+			a.revoke(self)
 			delete(a.sessions, key)
 		}
 		key = randomID()
@@ -173,6 +175,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/api/leave" {
+			a.revoke(self)
 			delete(a.sessions, key)
 			w.WriteHeader(204)
 			return
@@ -207,6 +210,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if target.Channel != input.Channel {
+			a.revoke(target)
 			target.Channel = input.Channel
 			target.voiceRevision++
 		}
@@ -264,6 +268,11 @@ func main() {
 		}
 	}
 	mux := http.NewServeMux()
+	if a.media != nil {
+		mux.HandleFunc("/rtc", a.signal)
+		mux.HandleFunc("/rtc/", a.signal)
+		go a.expireSessions()
+	}
 	mux.HandleFunc("/api/", a.api)
 	mux.HandleFunc("/lab/tree-ui.mjs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")

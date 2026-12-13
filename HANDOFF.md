@@ -1,5 +1,7 @@
 # QuietZone 开发交接
 
+最新：Go 对切换、移人、退出和过期发起 LiveKit RemoveParticipant，并按频道及身份版本校验信令。入口 /rtc 和 /rtc/ 必须转给 Go 并支持 WebSocket 升级；LiveKit API 仅允许后端访问，禁止客户端直连绕过校验。清退失败有限重试，非强一致。下一步测公网媒体路径及异常恢复。
+
 ## 最新状态（覆盖下方早期预览说明）
 
 Go 频道树已接可选 LiveKit SFU；`-max-users` 默认 10。配置 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY 和 LIVEKIT_API_SECRET 后启用。客户端轮询发现换房后停止旧音轨、保留静音并按需重连。尚未实现服务端强制撤销旧连接及 Go P2P 信令，勿视为安全隔离。后续优先测试客户端不配合断开时的服务端清退。测试服务器与 05a 独立，不要提交真实配置。

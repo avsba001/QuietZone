@@ -131,13 +131,18 @@ async function connectAudio() {
       player.pause(); player.srcObject=null; player.remove()
     }
   })
-  next.on(RoomEvent.Disconnected, () => { if(room===next) hangup() })
+  next.on(RoomEvent.Disconnected, async () => {
+    if(room!==next)return
+    try{const fresh=await request<Snapshot>('tree');if(room===next&&fresh.members.find(m=>m.id===fresh.self)?.channel!==channel)snapshot.value=fresh}
+    catch{/* fall through to disconnect */}
+    if(room===next)hangup()
+  })
   try {
     await closing
     if(room!==next || audioState.value==='断开旧语音失败') { if(room===next)hangup(); return }
     const grant = await request<{url:string;token:string}>('voice',{channel})
     if(room!==next) return
-    await next.connect(grant.url,grant.token)
+    await next.connect(location.origin.replace(/^http/,'ws'),grant.token)
     if(room!==next) { await next.disconnect(); return }
     if(!muted.value) await next.localParticipant.setMicrophoneEnabled(true,{}, {audioPreset:{maxBitrate:48000},dtx:true})
     if(room!==next) { await next.disconnect(); return }
