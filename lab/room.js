@@ -1,6 +1,13 @@
 const $=id=>document.getElementById(id),state=t=>$('state').textContent=t
 const mobile=/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
-if(mobile){$('direct').checked=false;$('direct').disabled=true}
+const response=await fetch('/lab/room-config.json')
+if(!response.ok)throw Error('无法读取房间配置')
+const config=await response.json()
+const preview=config.preview
+if(mobile||preview){$('direct').checked=false;$('direct').disabled=true}
+$('join').disabled=false
+$('pin-label').textContent=config.guestPinRequired?'房间或管理员口令':'管理员口令（访客留空）'
+state(preview?'本机预览 · 不连接语音':'等待加入')
 let socket,room,me,admin,stun,mic,ready=false,ended=false,roster=[]
 const users=new Map(),send=m=>{if(socket?.readyState===1)socket.send(JSON.stringify(m))}
 function finish(msg){
@@ -10,6 +17,7 @@ function finish(msg){
  $('join').textContent='重新进入';$('join').disabled=false
  for(const k of ['play','leave','mute','direct'])$(k).disabled=true
  $('members').replaceChildren()
+ $('count').textContent='0 / 10'
 }
 function warn(reason){
  finish(reason)
@@ -20,7 +28,7 @@ function render(){
  $('members').replaceChildren()
  for(const x of roster){
   const u=users.get(x.id),el=document.createElement('article')
-  const route=x.id===me?'本机':u?.using?'P2P':u?.audio.srcObject?'SFU':'等待音轨'
+  const route=x.id===me?'本机':u?.using?'P2P':u?.audio.srcObject?'SFU':preview?'未连接语音':'等待音轨'
   el.textContent=x.name+' · '+route+(x.mobile?' · 移动端':'')+(x.block?' · 禁止直连':'')+(u?.pc&&!u.using?' · ICE '+u.pc.iceConnectionState+' / '+u.count+' 候选':'')+(u?.failed?' · 直连失败':'')
   if(admin&&!x.mobile){
    const btn=document.createElement('button');btn.textContent=x.block?'允许直连':'禁止直连'
@@ -106,11 +114,12 @@ $('mute').onclick=()=>{mic.enabled=!mic.enabled;$('mute').textContent=mic.enable
 $('leave').onclick=()=>finish('已退出')
 $('play').onclick=()=>{room.startAudio();for(const u of users.values())if(u.audio.srcObject)u.audio.play().catch(()=>state('请允许音频播放'))}
 window.onpagehide=()=>finish('已退出')
-$('join').onclick=async()=>{
+$('join').onclick=async event=>{
+ event.preventDefault()
  if(ended)return location.reload()
- if(!window.RTCPeerConnection)return warn('WebRTC 不可用')
+ if(!preview&&!window.RTCPeerConnection)return warn('WebRTC 不可用')
  $('join').disabled=true;$('leave').disabled=false
- try{
+ if(!preview)try{
   state('请求麦克风权限')
   mic=(await navigator.mediaDevices.getUserMedia({audio:true})).getAudioTracks()[0]
   if(ended)return mic.stop()
@@ -122,12 +131,13 @@ $('join').onclick=async()=>{
  const backlog=[]
  socket.onmessage=async e=>{
   const m=JSON.parse(e.data)
-  if(m.list){roster=m.list;if(ready)reconcile();return}
+  if(m.list){roster=m.list;if(ready){if(preview)render();else reconcile()}return}
   if(m.from){
    if(!ready){backlog.push(m);return}
    const u=users.get(m.from);if(u?.session===m.session)u.receive(m.sdp);return
   }
   me=m.id;admin=m.admin;stun=m.stun
+  if(preview&&m.preview){ready=true;render();state('已加入本机预览 · '+(admin?'管理员':'访客')+' · 未连接语音');return}
   try{
    const L=LivekitClient
    room=new L.Room({disconnectOnPageLeave:true})

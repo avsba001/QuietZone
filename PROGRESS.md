@@ -2,6 +2,11 @@
 
 当前基线为 QuietZone 05a。接手先看 [HANDOFF.md](HANDOFF.md) 和 [README.md](README.md)。以下区分功能实现、实验观察和线上联调。
 
+## Go 频道树首版
+
+- Vue 构建通过，本机 HTTP 返回 SQLite 初始频道及父子关系。成员会话仅驻内存。浏览器交互与跨频道语音仍待验证。
+- 05a 的 tests/check.sh 本轮在本机 TLS 校验处停止。
+
 ## 已验证
 
 - [首个成功发布的工作流](https://github.com/avsba001/QuietZone/actions/runs/49071040255) 对应 e04639508006cf0d3af477756f0f788867386123。test、publish 均成功。可回滚至 ghcr.io/avsba001/quietzone:sha-e04639508006cf0d3af477756f0f788867386123。匿名读取 latest 索引确认 linux/amd64、linux/arm64。首次 CI 失败原因是 curl 在证书生成前启动，随后修复。
@@ -23,6 +28,28 @@ RTF 不等于总 CPU 占用。DPDFNet 初始化约 17.14 秒，包含加载时�
 
 - Chromium 模拟输入下 GTCRN 和 DPDFNet 的 WASM 2、4 线程均有输出，受限环境出现过积压。软件 GPU 路径 GTCRN 有非零输出。DPDFNet 曾超出 storage buffer 限制，强制 Split 和 Concat 使用 CPU 后仅跑通短帧，尚未证明有效语音输出。无可用 GPU 的初始化回退已观察到。
 - 测试沙箱启动 LiveKit 时报 netlinkrib: operation not permitted。仅模拟 SDK 连接验证了管理员关闭直连动作，未打通实际双端媒体。不能把控制测试写作 SFU 或 P2P 通话通过。
+
+### 2026-12-13：降噪模型缓存
+
+- 修复 `/lab/` 模型静态响应要求重新验证却没有 ETag 的问题。ONNX/WASM 现在提供内容 ETag；Worker 和推理会话仍按原流程重建。
+- Windows（Git Bash、Node 26）运行 `bash tests/check.sh` 通过。HTTPS 回归以两个 ONNX 和一个 WASM 占位文件验证首次返回 200、切回返回无响应体的 304、同长度内容替换后返回 200 和新 ETag，以及缺失资源仍返回 404。
+- `bash prepare.sh` 在本机命令时限内未完成，`node tests/wasm.cjs` 未运行。还未验证真实浏览器、反代或线上容器。部署后在 `/lab/` 打开浏览器网络面板，取消勾选「停用缓存」，依次运行 GTCRN → DPDFNet → GTCRN，确认切回时 ONNX/WASM 走本地缓存或 304、不再传输文件；若使用自签证书，另核对证书信任状态。
+
+### 2026-12-13：独立模型 CDN 配置
+
+- 三种模型分别支持部署环境变量指定 HTTPS 文件 URL，留空保持同源。镜像内文件仍保留，用作默认来源及 CDN 完整性校验基准。
+- `bash tests/check.sh` 通过：真实 HTTPS 服务检查来源清单、两个 CDN 源与一个本地源的混合配置、源只加入 Worker CSP；模拟 Worker Fetch 验证三个文件来源及校验拒绝篡改内容。
+- 尚未验证公开 CDN 的实际 CORS 和浏览器推理。部署后用当前镜像的原始文件配置 CDN，检查网络面板中的实际下载来源，切换三个模型，并确认关闭配置后恢复同源。
+
+### 2026-12-13：Vue 房间界面
+
+- 首页改为 Vue 3 + TypeScript 单房间界面：加入、成员与线路状态、静音、恢复播放、退出和明暗主题。继续使用 05a 测试口令及媒体后端，未实现正式身份、频道树或通话内降噪。
+- Windows 本地 `npm run build` 和 `bash tests/check.sh` 通过，覆盖类型检查、HTTPS 首页与资源、既有信令策略和模型缓存回归。尚未验证真实浏览器画面及双端媒体通话。
+- 本机预览卡在加载提示：Vite 库模式保留了 `process.env.NODE_ENV`，浏览器无 `process`。构建时替换为生产常量，HTTPS 回归同时检查前端产物不再引用该变量。
+
+### 访客与本机预览
+
+- 新部署默认允许留空加入；已有部署可将 PIN 置空。本机预览不依赖麦克风、WebRTC 或 LiveKit，管理员仍由服务端鉴权。
 
 ## 接手后的第一轮验收
 

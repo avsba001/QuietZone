@@ -1,5 +1,9 @@
 # QuietZone 开发交接
 
+## Go 频道树
+
+正式技术栈已起步：cmd/quietzone 提供 Go + SQLite 频道树，frontend/Tree.vue 是独立本机界面。它不替换 05a，也不提供语音。下一步按频道隔离 LiveKit 与 P2P，并验证切换和管理员移动后的旧音轨清理。
+
 ## 项目边界
 
 当前是 Voice Lab 05a 的验证原型。Linux Docker Compose 部署，Node HTTPS 服务与 LiveKit SFU 分开运行。正式项目计划 Go + Vue 3 + TypeScript + SQLite，未迁移。不要误以为当前已有正式身份、聊天、独立频道或通话内 AI。不上 Cloudflare Workers，不捆绑 Caddy，无服务器 AI 推理。
@@ -18,7 +22,7 @@
 | --- | --- |
 | start.sh、compose.yaml | 初始化密钥、拉取双容器、复用本地状态 |
 | lab-server.cjs | 自签证书、静态文件、/control、/probe、LiveKit /rtc 代理、临时 JWT、连接配对 |
-| index.html、lab/room.js | 单房间 UI，选择性订阅、P2P 协商、管理控制 |
+| index.html、frontend/、lab/room.js | Vue 3 + TypeScript 房间界面；复用原有语音与信令逻辑。`npm run build` 将产物写入 lab/ |
 | voice-lab-03.html | 独立麦克风、WSS、WebRTC 回环诊断 |
 | lab/page.html、ui.js | 模型选择、试听、指标导出 |
 | lab/audio.js、engine.js | AudioWorklet、Worker、分帧、处理与重采样 |
@@ -27,8 +31,14 @@
 
 保持 LocalAudio-Plugin 652153bd 的采样路径。RNNoise 0.2 在 48 kHz 处理 480 样本帧。GTCRN 和 DPDFNet 按上游转为 16 kHz，再回 48 kHz，滤波参数见源码。JS 实现尚无逐样本一致性证明。GTCRN 和 DPDFNet 支持单线程、2/4 线程和 WebGPU + WASM。DPDFNet 的 Split/Concat 指定 CPU，防止超出着色器存储缓冲区上限。多线程依赖 COOP/COEP。不要在反代中丢弃响应头。GPU 初始化异常会新建 Worker 回退，运行期积压会停止。
 
+## 降噪资源缓存
+
+切换模型或 WebGPU 初始化回退仍会重建 Worker 和推理会话，不保留模型状态。`/lab/` 的 ONNX 与 WASM 使用浏览器私有 HTTP 缓存及基于内容的 SHA-256 ETag；内容不变时返回无响应体的 304，内容变化时返回新文件。HTML、脚本、信令与音频数据的缓存策略不变。若反代改写 Cache-Control 或移除 ETag，需按进度文档检查浏览器网络记录。
+
+部署管理员可在 `private/lab.env` 分别设置 `RNNOISE_MODEL_URL`、`GTCRN_MODEL_URL`、`DPDFNET_MODEL_URL`。服务端提供无缓存的来源清单，CDN 源仅加入降噪 Worker 的 `connect-src`。浏览器直连 HTTPS CDN，拒绝重定向，以镜像内对应文件的 SHA-256 为准；留空走同源，不做失败回退。不要把运行库或通话音频迁到此下载路径。配置与 CORS 要求见 README。
+
 ## 真实边界与风险
 
-- 当前为单个测试房间，口令替代正式身份。禁止直连仅持续到会话结束。网站的安全边界限可信小范围联调。需评估重连、JWT 失效、口令限速、权限、信令生命周期及日志脱敏再对外运营。
+- 当前为单个测试房间，管理员口令替代正式身份；成员 PIN 可留空开放访客。仅绑定 127.0.0.1 的 `LOCAL_PREVIEW=1` 支持验证入房和管理员身份，不启动媒体。禁止直连仅持续到会话结束。网站的安全边界限可信小范围联调。需评估重连、JWT 失效、口令限速、权限、信令生命周期及日志脱敏再对外运营。
 - PC 目前始终向 SFU 发一份麦克风，即便全员直连。直连轨道解除静音并连接后，取消对应 SFU 订阅。每个对端共用一个播放器。切回时重新订阅可能短暂无声。待测短线恢复、重连和双播。10 人全允许时跳过 5 对连接。当前 ICE 失败兜底与 12 秒超时不能代替持续质量检测。
 - 下一阶段先双端联调，后接入通话内降噪。计划用 MediaStreamAudioDestinationNode 输出同一处理后音轨，供 SFU 和各 P2P 链路共享。切换模型时保持静音与权限，关闭后停止 Worker 和媒体设备。手机维持独立轻量路径。不要将实验室的监听直接接扬声器用于通话。

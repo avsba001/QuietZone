@@ -23,10 +23,30 @@ function resample(up){
   return y
  }
 }
+async function modelBytes(name){
+ const config=await fetch('model-sources.json')
+ if(!config.ok)throw Error('无法读取降噪模型地址')
+ const source=(await config.json())[name]
+ if(!source)throw Error('无可用降噪模型地址')
+ let response
+ try{
+  response=await fetch(source.url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'})
+ }catch{
+  throw Error(source.sha256?'无法从 CDN 下载降噪模型，请检查 HTTPS、CORS 和下载地址':'无法下载降噪模型')
+ }
+ if(!response.ok)throw Error('降噪模型下载失败 (HTTP '+response.status+')')
+ const bytes=await response.arrayBuffer()
+ if(source.sha256){
+  const hash=await crypto.subtle.digest('SHA-256',bytes)
+  const hex=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')
+  if(hex!==source.sha256)throw Error('CDN 降噪模型校验失败，请上传与当前镜像一致的文件')
+ }
+ return bytes
+}
 async function init(name,mode){
  if(name==='raw')return x=>x
  if(name==='rn'){
-  const mod=await WebAssembly.compile(await (await fetch('rn.wasm')).arrayBuffer())
+  const mod=await WebAssembly.compile(await modelBytes(name))
   const wasi={};for(const f of WebAssembly.Module.imports(mod))wasi[f.name]=()=>8
   const {exports:w}=await WebAssembly.instantiate(mod,{wasi_snapshot_preview1:wasi})
   w._initialize?.()
@@ -43,7 +63,7 @@ async function init(name,mode){
  importScripts(gpu?'ort.webgpu.min.js':'ort.wasm.min.js')
  ort.env.wasm.numThreads=threads
  const dp=name==='dp',h=dp?160:256,N=2*h
- const session=await ort.InferenceSession.create((dp?'dpdfnet_baseline':'gtcrn_simple')+'.onnx',{executionProviders:gpu?[dp?{name:'webgpu',forceCpuNodeNames:['/model/spec_norm/Concat', '/model/enc/erb_conv0_buffer/Concat', '/model/enc/df_conv0_buffer/Concat', '/model/enc/df_conv0/df_conv0.1/Concat', '/model/enc/df_fc_emb/df_fc_emb.0/Split', '/model/enc/df_fc_emb/df_fc_emb.0/Concat', '/model/enc/combine/Concat', '/model/enc/emb_gru/linear_in/linear_in.0/Split', '/model/enc/emb_gru/linear_in/linear_in.0/Concat', '/model/enc/emb_gru/gru.0/grucell/Split', '/model/enc/emb_gru/gru.0/grucell/Split_1', '/model/enc/emb_gru/linear_out/linear_out.0/Split', '/model/enc/emb_gru/linear_out/linear_out.0/Concat', '/model/erb_dec/emb_gru/linear_in/linear_in.0/Split', '/model/erb_dec/emb_gru/linear_in/linear_in.0/Concat', '/model/erb_dec/emb_gru/gru.0/grucell/Split', '/model/erb_dec/emb_gru/gru.0/grucell/Split_1', '/model/erb_dec/emb_gru/gru.1/grucell/Split', '/model/erb_dec/emb_gru/gru.1/grucell/Split_1', '/model/erb_dec/emb_gru/linear_out/linear_out.0/Split', '/model/erb_dec/emb_gru/linear_out/linear_out.0/Concat', '/model/erb_dec/emb_gru/Concat', '/model/erb_dec/convt2/convt2.0/Concat', '/model/erb_dec/convt1/convt1.0/Concat', '/model/df_dec/df_gru/linear_in/linear_in.0/Split', '/model/df_dec/df_gru/linear_in/linear_in.0/Concat', '/model/df_dec/df_gru/gru.0/grucell/Split', '/model/df_dec/df_gru/gru.0/grucell/Split_1', '/model/df_dec/df_gru/gru.1/grucell/Split', '/model/df_dec/df_gru/gru.1/grucell/Split_1', '/model/df_dec/df_gru/Concat', '/model/df_dec/df_skip/Split', '/model/df_dec/df_skip/Concat', '/model/df_dec/df_convp_buffer/Concat', '/model/df_dec/df_convp/df_convp.1/Concat', '/model/df_dec/df_out/df_out.0/Split', '/model/df_dec/df_out/df_out.0/Concat', '/model/df_dec/Concat', '/model/mask/spec_buffer/Concat', '/model/df_op/coefs_buffer/Concat', '/model/df_op/spec_buffer/Concat', '/model/df_op/Concat', '/model/df_op/Concat_1', '/model/df_op/Concat_2', '/model/Concat']}:'webgpu','wasm']:['wasm']})
+ const session=await ort.InferenceSession.create(new Uint8Array(await modelBytes(name)),{executionProviders:gpu?[dp?{name:'webgpu',forceCpuNodeNames:['/model/spec_norm/Concat', '/model/enc/erb_conv0_buffer/Concat', '/model/enc/df_conv0_buffer/Concat', '/model/enc/df_conv0/df_conv0.1/Concat', '/model/enc/df_fc_emb/df_fc_emb.0/Split', '/model/enc/df_fc_emb/df_fc_emb.0/Concat', '/model/enc/combine/Concat', '/model/enc/emb_gru/linear_in/linear_in.0/Split', '/model/enc/emb_gru/linear_in/linear_in.0/Concat', '/model/enc/emb_gru/gru.0/grucell/Split', '/model/enc/emb_gru/gru.0/grucell/Split_1', '/model/enc/emb_gru/linear_out/linear_out.0/Split', '/model/enc/emb_gru/linear_out/linear_out.0/Concat', '/model/erb_dec/emb_gru/linear_in/linear_in.0/Split', '/model/erb_dec/emb_gru/linear_in/linear_in.0/Concat', '/model/erb_dec/emb_gru/gru.0/grucell/Split', '/model/erb_dec/emb_gru/gru.0/grucell/Split_1', '/model/erb_dec/emb_gru/gru.1/grucell/Split', '/model/erb_dec/emb_gru/gru.1/grucell/Split_1', '/model/erb_dec/emb_gru/linear_out/linear_out.0/Split', '/model/erb_dec/emb_gru/linear_out/linear_out.0/Concat', '/model/erb_dec/emb_gru/Concat', '/model/erb_dec/convt2/convt2.0/Concat', '/model/erb_dec/convt1/convt1.0/Concat', '/model/df_dec/df_gru/linear_in/linear_in.0/Split', '/model/df_dec/df_gru/linear_in/linear_in.0/Concat', '/model/df_dec/df_gru/gru.0/grucell/Split', '/model/df_dec/df_gru/gru.0/grucell/Split_1', '/model/df_dec/df_gru/gru.1/grucell/Split', '/model/df_dec/df_gru/gru.1/grucell/Split_1', '/model/df_dec/df_gru/Concat', '/model/df_dec/df_skip/Split', '/model/df_dec/df_skip/Concat', '/model/df_dec/df_convp_buffer/Concat', '/model/df_dec/df_convp/df_convp.1/Concat', '/model/df_dec/df_out/df_out.0/Split', '/model/df_dec/df_out/df_out.0/Concat', '/model/df_dec/Concat', '/model/mask/spec_buffer/Concat', '/model/df_op/coefs_buffer/Concat', '/model/df_op/spec_buffer/Concat', '/model/df_op/Concat', '/model/df_op/Concat_1', '/model/df_op/Concat_2', '/model/Concat']}:'webgpu','wasm']:['wasm']})
  const ins=session.inputNames,outs=session.outputNames,feed={}
  for(let i=1;i<ins.length;i++){
   const shape=session.inputMetadata[i].shape
