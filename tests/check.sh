@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 for script in prepare.sh start.sh tests/container.sh; do bash -n "$script"; done
 sh -n start.sh
-for f in lab/{audio,engine,ui}.js; do node --check "$f"; done
+for f in lab/{audio,engine,ui,voice-gate}.js; do node --check "$f"; done
 test -s lab/tree-ui.mjs && test -s lab/tree-ui.css || { echo "Run npm run build first"; exit 1; }
 if grep -q 'process\.env\.NODE_ENV' lab/tree-ui.mjs; then echo 'Browser bundle references Node process.env.NODE_ENV' >&2; exit 1; fi
 tmp=$(mktemp -d)
@@ -13,7 +13,7 @@ mkdir "$tmp/lab"
 printf model-a > "$tmp/lab/gtcrn_simple.onnx"
 printf model-b > "$tmp/lab/dpdfnet_baseline.onnx"
 printf model-c > "$tmp/lab/rn.wasm"
-cp lab/{engine.js,tree-ui.mjs,tree-ui.css,page.html} "$tmp/lab/"
+cp lab/{voice-gate.js,engine.js,tree-ui.mjs,tree-ui.css,page.html} "$tmp/lab/"
 mkdir "$tmp/frontend"
 cp frontend/tree.html "$tmp/frontend/"
 cp voice-lab-03.html "$tmp/"
@@ -26,6 +26,6 @@ get(){ curl --retry 5 --retry-connrefused --cacert "$tmp/tls/cert.pem" -fsS "htt
 get ''; cmp frontend/tree.html "$tmp/body"
 get probe-page; cmp voice-lab-03.html "$tmp/body"
 get lab/; cmp lab/page.html "$tmp/body"
-for asset in tree-ui.mjs tree-ui.css; do get "lab/$asset"; cmp "lab/$asset" "$tmp/body"; done
+for asset in voice-gate.js tree-ui.mjs tree-ui.css; do get "lab/$asset"; cmp "lab/$asset" "$tmp/body"; done
 node tests/model-sources.cjs "$tmp"
 node tests/cache.cjs "$tmp"

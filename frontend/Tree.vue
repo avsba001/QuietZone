@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import {audio,gate,monitor} from './voice'
 import {denoise,type Model} from './denoise'
 import { mobile, startDirect } from './direct'
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
@@ -10,7 +11,7 @@ import AudioProfile from './AudioProfile.vue'
 import {publishOptions,type Profile} from './profile'
 type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
 const editor=ref<InstanceType<typeof AudioProfile>>()
-type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean }
+type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean;forced:boolean;moderation:number;pref?:string }
 type ChatMessage = {id:number;name:string;text:string;at:string}
 type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean; chat?: ChatMessage[] }
 const snapshot = ref<Snapshot>({ channels: [], members: [], self: '' })
@@ -58,9 +59,18 @@ async function run(task: () => Promise<void>) {
   try { await task() } catch (err) { status.value = err instanceof Error ? err.message : '操作失败' }
   finally { busy.value = false }
 }
+function preferenceID(){
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+ try{
+   const old=localStorage.getItem('quietzone.peer')
+   if(old&&/^[a-f0-9]{32}$/.test(old))return old
+   localStorage.setItem('quietzone.peer',id)
+ }catch{}
+ return id
+}
 function join() {
   return run(async () => {
-    const result = await request<{ token: string }>('join', { name: nickname.value, password: password.value })
+    const result = await request<{ token: string }>('join', { pref: preferenceID(), name: nickname.value, password: password.value })
     token = result.token; password.value = ''; await refresh()
   })
 }
@@ -124,7 +134,11 @@ const muted=ref(false)
 const model=ref<Model>('off'),noiseState=ref('')
 const useModel=computed(()=>mobile||profile.value.music||profile.value.stereo?'off':model.value)
 let processing:AbortController|undefined
-function stopProcessing(){processing?.abort();processing=undefined;noiseState.value=''}
+const vad=ref(false),threshold=ref(-45),level=ref(-80), transmitting=ref(false)
+let port:MessagePort|undefined
+const config=()=>({vad:vad.value,threshold:threshold.value})
+watch([vad,threshold],()=>port?.postMessage(config()))
+function stopProcessing(){port=undefined;level.value=-80;transmitting.value=false;processing?.abort();processing=undefined;noiseState.value=''}
 async function stopMic(r:Room){
  const track=r.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
  track?.stop();stopProcessing()
@@ -133,30 +147,35 @@ async function stopMic(r:Room){
 async function publishMic(r:Room){
   const p=profile.value
   const chosen=useModel.value
-  if(chosen==='off'){
-    const pub=await r.localParticipant.setMicrophoneEnabled(true,capture.value,publishOptions(p))
-    if(room!==r)pub?.track?.stop()
-    return
-  }
+  if(me.value?.forced){muted.value=true;return}
   stopProcessing()
   const controller=processing=new AbortController()
-  noiseState.value='正在加载 AI 降噪'
+  const failed=()=>{
+    if(processing!==controller||room!==r)return
+    muted.value=true;syncDirect()
+    void stopMic(r).catch(()=>{if(room===r)hangup()})
+    noiseState.value='音频处理已停止，麦克风已静音'
+  }
+  if(chosen!=='off')noiseState.value='正在加载 AI 降噪'
   try{
-    const track=await denoise(chosen,capture.value,controller.signal,()=>{
-      if(processing!==controller||room!==r)return
-      muted.value=true;syncDirect()
-      void stopMic(r).catch(()=>{if(room===r)hangup()})
-      noiseState.value='AI 降噪已停止，麦克风已静音'
-    })
+    const mic=chosen==='off'
+      ? (await navigator.mediaDevices.getUserMedia({audio:capture.value})).getAudioTracks()[0]
+      : await denoise(chosen,capture.value,controller.signal,failed)
+    const result=await gate(mic,p.stereo,controller.signal,config,(db,open)=>{
+      level.value=db
+      transmitting.value=open&&(vad.value||db>-50)
+    },failed)
     controller.signal.throwIfAborted()
+    port=result.port
+    const track=result.track
     await r.localParticipant.publishTrack(track,{...publishOptions(p),source:Track.Source.Microphone})
     controller.signal.throwIfAborted()
-    noiseState.value='AI 降噪已启用'
+    noiseState.value=chosen==='off'?'':'AI 降噪已启用'
   }catch(error){
     if(controller.signal.aborted)throw error
     muted.value=true
     await stopMic(r)
-    noiseState.value='AI 降噪启动失败，麦克风已静音'
+    noiseState.value=chosen==='off'?'麦克风启动失败，请检查权限和音频处理支持':'AI 降噪启动失败，麦克风已静音'
   }
 }
 let closing=Promise.resolve()
@@ -175,6 +194,8 @@ const sinkAvailable='setSinkId' in HTMLMediaElement.prototype
 const storageKey='quietzone.settings.v1'
 try{
  const saved=JSON.parse(localStorage.getItem(storageKey)||'{}')
+ vad.value=saved.vad===true
+ if(Number.isInteger(saved.threshold)&&saved.threshold>=-80&&saved.threshold<=0)threshold.value=saved.threshold
  allowDirect.value=!mobile&&saved.direct===true
  if(['rn','gt','dp'].includes(saved.model))model.value=saved.model
  echo.value=saved.echo!==false
@@ -189,29 +210,66 @@ async function listDevices(){
  try{devices.value=await navigator.mediaDevices.enumerateDevices()}catch{audioError.value='无法读取设备，请检查浏览器权限'}
 }
 function openSettings(){audioError.value='';settings.value?.showModal();void listDevices()}
+const volumes=ref(new Map<string,number>())
+function volume(m:Member){
+ const id=m.pref||m.id
+ if(!volumes.value.has(id)){
+   let v=100
+   try{v=Number(localStorage.getItem('quietzone.volume.'+id)??100)}catch{}
+   volumes.value.set(id,Number.isInteger(v)&&v>=0&&v<=200?v:100)
+ }
+ return volumes.value.get(id)!
+}
+function adjust(m:Member,event:Event){
+ const id=m.pref||m.id, value=(event.target as HTMLInputElement).valueAsNumber
+ volumes.value.set(id,value)
+ try{localStorage.setItem('quietzone.volume.'+id,String(value))}catch{status.value='无法记住成员音量'}
+ updateLevels()
+}
+const monitors=new Map<HTMLMediaElement,ReturnType<typeof monitor>>()
+const speaking=ref(new Set<HTMLMediaElement>())
+function talking(m:Member){
+ return !m.forced&&m.channel===me.value?.channel&&(m.id===me.value.id?transmitting.value:[...speaking.value].some(p=>p.dataset.peer===m.id))
+}
+function dispose(player:HTMLMediaElement){monitors.get(player)?.close();monitors.delete(player)}
+function updateLevels(){
+ for(const [player,tap] of monitors){
+   const m=snapshot.value.members.find(m=>m.id===player.dataset.peer)
+   tap.volume(m?.forced?0:outputVolume.value*(m?volume(m):100)/10000)
+ }
+}
+watch(snapshot,updateLevels)
 async function setOutput(player:HTMLMediaElement){
- player.volume=outputVolume.value/100
+ if(!monitors.has(player))monitors.set(player,monitor(player,on=>{
+   if(on)speaking.value.add(player)
+   else speaking.value.delete(player)
+ }))
+ updateLevels()
  if(sinkAvailable)try{await player.setSinkId(output.value)}catch{audioError.value='播放设备不可用，请选择系统默认设备'}
 }
-watch([input,output,theme,allowDirect,outputVolume,model,echo,gain,suppression],()=>{
- try{localStorage.setItem(storageKey,JSON.stringify({direct:allowDirect.value,volume:outputVolume.value,input:input.value,output:output.value,theme:theme.value,model:model.value,echo:echo.value,gain:gain.value,suppression:suppression.value}))}catch{audioError.value='浏览器不允许记住设置'}
+watch([vad,threshold,input,output,theme,allowDirect,outputVolume,model,echo,gain,suppression],()=>{
+ try{localStorage.setItem(storageKey,JSON.stringify({...config(),direct:allowDirect.value,volume:outputVolume.value,input:input.value,output:output.value,theme:theme.value,model:model.value,echo:echo.value,gain:gain.value,suppression:suppression.value}))}catch{audioError.value='浏览器不允许记住设置'}
 })
 watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('audio[data-qz-voice]').forEach(setOutput))
 const routes=ref(new Set<string>())
 let stopDirect:(()=>void)|undefined
 function syncDirect(){
   stopDirect?.();stopDirect=undefined
-  if(!room||!me.value||mobile||me.value.blocked||!allowDirect.value||muted.value||audioState.value!=='已连接语音')return
+  if(!room||!me.value||mobile||me.value.forced||me.value.blocked||!allowDirect.value||muted.value||audioState.value!=='已连接语音')return
   const track=room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack
   if(track?.readyState==='live'){
-    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value)}catch{/* SFU remains subscribed */}
+    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value,dispose)}catch{/* SFU remains subscribed */}
   }
 }
 watch([allowDirect,()=>me.value?.blocked],syncDirect)
 function policy(m:Member){return run(async()=>{
  snapshot.value=await request<Snapshot>('direct-policy',{member:m.id,action:m.blocked?'allow':'block'})
 })}
+function moderate(m:Member){return run(async()=>{
+ snapshot.value=await request<Snapshot>('moderate',{member:m.id,action:m.forced?'release':'mute'})
+})}
 async function resumePlayback(){
+ audio()
  const r=room
  if(!r)return
  const results=await Promise.allSettled([...players].map(player=>player.play()))
@@ -225,7 +283,7 @@ function hangup() {
   room = undefined
   active.value = false
   audioState.value = '未连接语音'
-  for (const player of players) { player.pause(); player.srcObject = null; player.remove() }
+  for (const player of players) { dispose(player);player.pause(); player.srcObject = null; player.remove() }
   players.clear()
   if (previous) {
     for(const pub of previous.localParticipant.audioTrackPublications.values()) pub.track?.stop()
@@ -236,6 +294,7 @@ function hangup() {
 async function connectAudio() {
   const channel = me.value?.channel
   if (!channel || room) return
+  audio()
   const next = room = new Room({audioCaptureDefaults:capture.value})
   active.value = true
   audioState.value = '正在连接语音'
@@ -258,13 +317,13 @@ async function connectAudio() {
     const player=attached.get(track)
     attached.delete(track)
     if(player && room===next && players.delete(player)){
-      track.detach(player)
+      dispose(player);track.detach(player)
       player.pause(); player.srcObject=null; player.remove()
     }
   })
   next.on(RoomEvent.Disconnected, async () => {
     if(room!==next)return
-    try{const fresh=await request<Snapshot>('tree');if(room===next&&fresh.members.find(m=>m.id===fresh.self)?.channel!==channel)snapshot.value=fresh}
+    try{const fresh=await request<Snapshot>('tree');if(room===next&&(fresh.members.find(m=>m.id===fresh.self)?.channel!==channel||fresh.members.find(m=>m.id===fresh.self)?.moderation!==me.value?.moderation))snapshot.value=fresh}
     catch{/* fall through to disconnect */}
     if(room===next)hangup()
   })
@@ -283,15 +342,18 @@ async function connectAudio() {
     if(room===next) { hangup(); audioState.value='语音连接失败，请检查服务与麦克风权限' }
   }
 }
+let moderation=0
 watch(()=>{
   const state=snapshot.value
   const id=state.members.find(member=>member.id===state.self)?.channel
-  return JSON.stringify([id,state.channels.find(c=>c.id===id)?.audio,useModel.value,capture.value])
+  return JSON.stringify([id,me.value?.moderation,state.channels.find(c=>c.id===id)?.audio,useModel.value,capture.value])
 },()=>{
   const channel=me.value?.channel
   const follow=active.value && channel && snapshot.value.voice
   hangup()
   if (!channel) muted.value=false
+  else if(me.value?.moderation!==moderation)muted.value=true
+  moderation=me.value?.moderation??0
   if (follow) void connectAudio()
 }, {flush:'sync'})
 onMounted(()=>window.addEventListener('pagehide',hangup))
@@ -357,7 +419,7 @@ function drop(e:DragEvent,id:number){
 function pick(m:Member){closeTools();selected.value=m.id;destination.value=m.channel;menu.value=null}
 async function toggleMic(){
   const r=room
-  if(!r||changingMic.value)return
+  if(!r||changingMic.value||me.value?.forced)return
   changingMic.value=true
   const enable=muted.value
   if(!enable){muted.value=true;syncDirect()}
@@ -389,6 +451,14 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
    <label>播放音量 {{outputVolume}}%<input type="range" min="0" max="100" v-model.number="outputVolume"></label>
    <p class="hint">设备列表不完整时，请先连接语音授权麦克风，再打开设置。</p>
   </fieldset>
+  <fieldset><legend>发言模式</legend>
+   <label>发言方式<select v-model="vad"><option :value="false">自由麦</option><option :value="true">语音检测</option></select></label>
+   <div class="meter" :style="{'--level':(level+80)*1.25+'%'}">
+    <input v-if="vad" type="range" aria-label="触发阈值" min="-80" max="0" v-model.number="threshold">
+   </div>
+   <small>{{me?.forced?'管理员已闭麦':!active||muted?'连接语音并开麦后显示电平':level+' dBFS'}} · {{vad?'触发阈值 '+threshold+' dBFS':'持续发送'}}</small>
+   <p v-if="vad" class="hint">拖动滑块到环境噪声上方。低于阈值 5 dB 持续 300 毫秒后停止发声。</p>
+  </fieldset>
   <fieldset><legend>麦克风处理</legend>
    <label>AI 降噪<select v-model="model" :disabled="mobile||profile.music||profile.stereo"><option value="off">关闭</option><option value="rn">RNNoise</option><option value="gt">GTCRN</option><option value="dp">DPDFNet</option></select></label>
    <label><input type="checkbox" v-model="echo" :disabled="profile.music"> 回声消除</label>
@@ -412,7 +482,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="children" class="disclose" :aria-expanded="!collapsed.has(c.id)" :aria-label="'展开或折叠 '+c.name" @click="collapsed.has(c.id)?collapsed.delete(c.id):collapsed.add(c.id)"><ChevronRight v-if="collapsed.has(c.id)"/><ChevronDown v-else/></button><span v-else class="space"></span>
  <button class="tree-name" :draggable="!!me?.admin" @dragstart="drag=c.id;$event.dataTransfer?.setData('text/plain',String(c.id))" @dragend="resetDrag" @click="select(c.id)" @dblclick="change(c.id)" @keydown.enter.prevent="change(c.id)"><Headphones/>{{c.name}}</button>
  <button v-if="me?.admin" :title="'管理 '+c.name" @click="select(c.id)"><Settings2/></button></div>
- <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><UserRound/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
+ <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><MicOff v-if="m.forced" class="locked" aria-label="管理员已闭麦"/><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
  </div>
  <div v-if="drag" class="rootzone" :class="{inside:anchor===0}" @dragover="over($event,0)" @drop.prevent="drop($event,0)">移到顶级</div>
  </aside>
@@ -420,6 +490,8 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24"></label><label>服务器或管理员口令（未设置可留空）<input type="password" v-model="password"></label><button class="primary">加入</button></form></template>
  <template v-else-if="target"><span class="label">成员详情</span><h1>{{target.name}}</h1><p>{{target.admin?'管理员':'访客'}} · {{snapshot.channels.find(c=>c.id===target?.channel)?.name}}</p>
  <p v-if="target.id!==me.id&&target.channel===me.channel&&active">{{routes.has(target.id)?'P2P 直连':'SFU 优先或等待音轨'}}</p>
+ <label v-if="target.id!==me.id" class="peer-volume">成员音量 {{volume(target)}}%<input type="range" min="0" max="200" :value="volume(target)" @input="adjust(target,$event)"></label>
+ <button v-if="me.admin&&target.id!==me.id" @click="moderate(target)">{{target.forced?'解除闭麦':'强制闭麦'}}</button>
  <button v-if="me.admin&&target.id!==me.id" @click="policy(target)">{{target.blocked?'允许直连':'禁止直连'}}</button>
  <form v-if="me.admin&&target.id!==me.id" @submit.prevent="move"><label>目标频道<select v-model="destination"><option v-for="r in rows" :key="r.channel.id" :value="r.channel.id">{{r.channel.name}}</option></select></label><button :disabled="destination===target.channel">移动</button></form></template>
  <template v-else-if="focusChannel"><span class="label">频道详情 · {{snapshot.channels.find(c=>c.id===focusChannel?.parent)?.name??'顶级'}}</span><h1>{{focusChannel.name}}</h1>
@@ -427,7 +499,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="me.admin" @click="editor?.open(focusChannel)"><Settings2/>频道音质</button>
  <button v-if="focusChannel.id!==me.channel" class="primary" @click="change(focusChannel.id)"><Headphones/>进入频道</button>
  <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
- <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><UserRound/>{{m.name}}</button></template>
+ <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><MicOff v-if="m.forced" class="locked" aria-label="管理员已闭麦"/><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}</button></template>
  <p role="alert">{{editError||status}}</p>
  <section v-if="current" class="channel-chat" aria-labelledby="channel-chat-heading">
  <h2 id="channel-chat-heading"><MessageSquare/> 频道聊天 <span class="hint">· {{current.name}}</span></h2>
@@ -447,13 +519,24 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  </section></div>
  <footer><div><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{snapshot.voice?audioState:'语音服务未启用'}}<span v-if="noiseState"> · {{noiseState}}</span></div></div>
  <button v-if="active&&playbackBlocked" @click="resumePlayback"><Volume2/>启用播放</button>
- <button v-if="active" :disabled="changingMic||audioState!=='已连接语音'" @click="toggleMic"><MicOff v-if="muted"/><Mic v-else/>{{muted?'取消静音':'静音'}}</button>
+ <button v-if="active" :disabled="me?.forced||changingMic||audioState!=='已连接语音'" @click="toggleMic"><MicOff v-if="muted"/><Mic v-else/>{{me?.forced?'管理员已闭麦':muted?'取消静音':'静音'}}</button>
  <button :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
  <div v-if="menu" class="popup" :style="{left:menu.x+'px',top:menu.y+'px'}">
  <template v-if="target"><button @click="change(target.channel)"><Headphones/>进入所在频道</button><button v-if="me?.admin&&target.id!==me.id" @click="moveHere(target.id)">移到我的频道</button></template>
  <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button @click="editor?.open(node)">频道音质</button><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
 </div></template>
 <style>
+.lamp{display:inline-block;width:11px;height:11px;flex:none;border-radius:50%;background:#8292ab66;border:1px solid #8292ab}
+.lamp.talking{background:#43df97;border-color:#98ffd0;box-shadow:0 0 8px #43df9799}
+.locked{color:#ed6573}
+.peer-volume{display:flex;gap:12px;align-items:center;margin:16px 0;flex-wrap:wrap}
+.peer-volume input{accent-color:var(--accent)}
+.meter{position:relative;height:26px;margin:12px 0 6px;background:var(--line);border-radius:6px}
+.meter:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#22b978 60%,#e4bd46 85%,#eb5757);clip-path:inset(0 calc(100% - var(--level)) 0 0);border-radius:6px}
+.preferences .meter input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;appearance:none;background:transparent;border:0;cursor:ew-resize}
+.meter input::-webkit-slider-thumb{appearance:none;width:7px;height:30px;border:1px solid #152034;background:white;border-radius:4px;box-shadow:0 0 4px #0007}
+.meter input::-moz-range-thumb{width:7px;height:30px;background:white;border:1px solid #152034}
+
 .preferences{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:14px;width:min(94vw,490px);padding:20px;max-height:90dvh;overflow:auto}
 .preferences::backdrop{background:#0008}.preferences fieldset{border:1px solid var(--line);border-radius:10px;margin:14px 0;padding:14px;min-width:0}
 .preferences label{display:flex;align-items:center;gap:8px;margin:8px 0}.preferences select,.preferences input[type=range]{margin-left:auto;width:60%;min-width:0;accent-color:var(--accent)}

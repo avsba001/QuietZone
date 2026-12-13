@@ -63,7 +63,7 @@ func registerNoise(mux *http.ServeMux) {
 		json.NewEncoder(w).Encode(sources)
 	})
 	files := map[string]string{
-		"ui.js": "text/javascript", "ort.webgpu.min.js": "text/javascript",
+		"voice-gate.js": "text/javascript", "ui.js": "text/javascript", "ort.webgpu.min.js": "text/javascript",
 		"ort-wasm-simd-threaded.asyncify.mjs": "text/javascript", "ort-wasm-simd-threaded.asyncify.wasm": "application/wasm",
 		"audio.js": "text/javascript", "engine.js": "text/javascript", "ort.wasm.min.js": "text/javascript",
 		"rn.wasm": "application/wasm", "ort-wasm-simd-threaded.wasm": "application/wasm",

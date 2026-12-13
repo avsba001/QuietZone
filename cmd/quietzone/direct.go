@@ -70,7 +70,7 @@ func (a *app) directSignal(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Lock()
 	s := a.sessions[hello.Token]
-	if s == nil || s.mobile || s.Blocked || s.Channel != hello.Channel || time.Since(s.seen) > 45*time.Second {
+	if s == nil || s.mobile || s.Blocked || s.Forced || s.Channel != hello.Channel || time.Since(s.seen) > 45*time.Second {
 		a.Unlock()
 		return
 	}
@@ -78,7 +78,7 @@ func (a *app) directSignal(w http.ResponseWriter, r *http.Request) {
 	d := &directSocket{ws: ws, peers: map[string]*directSocket{}, out: make(chan any, 128), done: make(chan struct{})}
 	s.direct = d
 	for _, p := range a.sessions {
-		if s == p || p.Channel != s.Channel || p.direct == nil || p.Blocked || p.mobile || len(p.direct.peers) >= 8 || len(d.peers) >= 8 || time.Since(p.seen) > 45*time.Second {
+		if s == p || p.Channel != s.Channel || p.direct == nil || p.Blocked || p.Forced || p.mobile || len(p.direct.peers) >= 8 || len(d.peers) >= 8 || time.Since(p.seen) > 45*time.Second {
 			continue
 		}
 		edge := randomID()

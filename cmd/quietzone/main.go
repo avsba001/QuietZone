@@ -27,11 +27,14 @@ type channel struct {
 }
 
 type member struct {
-	Blocked bool   `json:"blocked"`
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Channel int    `json:"channel"`
-	Admin   bool   `json:"admin"`
+	Pref       string `json:"pref,omitempty"`
+	Forced     bool   `json:"forced"`
+	Moderation uint64 `json:"moderation"`
+	Blocked    bool   `json:"blocked"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Channel    int    `json:"channel"`
+	Admin      bool   `json:"admin"`
 }
 
 type session struct {
@@ -97,13 +100,13 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Anchor                 int
-		Audio                  audioProfile
-		Inherit                bool
-		Name, Password, Member string
-		Action                 string
-		Text                   string
-		Channel                int
+		Anchor                       int
+		Audio                        audioProfile
+		Inherit                      bool
+		Name, Password, Member, Pref string
+		Action                       string
+		Text                         string
+		Channel                      int
 	}
 	if !isRead {
 		if !strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]), "application/json") {
@@ -130,12 +133,13 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		self.seen = now
 	}
 	switch r.URL.Path {
-	case "/api/direct-policy":
+	case "/api/direct-policy", "/api/moderate":
 		if self == nil || !self.Admin {
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}
-		if input.Action != "block" && input.Action != "allow" {
+		moderate := r.URL.Path == "/api/moderate"
+		if (moderate && input.Action != "mute" && input.Action != "release") || (!moderate && input.Action != "block" && input.Action != "allow") {
 			http.Error(w, "invalid action", 400)
 			return
 		}
@@ -149,6 +153,20 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		if peer == nil {
 			http.Error(w, "成员已离线", 404)
 			return
+		}
+		if moderate {
+			if peer == self {
+				http.Error(w, "不能对自己操作", 400)
+				return
+			}
+			forced := input.Action == "mute"
+			if peer.Forced != forced {
+				a.revoke(peer)
+				peer.voiceRevision++
+				peer.Moderation++
+				peer.Forced = forced
+			}
+			break
 		}
 		peer.Blocked = input.Action == "block"
 		if peer.Blocked {
@@ -211,6 +229,11 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		key = randomID()
 		self = &session{member: member{ID: randomID(), Name: string(name), Channel: 1, Admin: admin}, seen: now}
 		self.mobile = isMobile(r.UserAgent())
+		if len(input.Pref) == 32 {
+			if _, err := hex.DecodeString(input.Pref); err == nil {
+				self.Pref = input.Pref
+			}
+		}
 		a.sessions[key] = self
 		json.NewEncoder(w).Encode(map[string]string{"token": key})
 		return
@@ -270,7 +293,11 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	}
 	members := make([]member, 0, len(a.sessions))
 	for _, s := range a.sessions {
-		members = append(members, s.member)
+		m := s.member
+		if self == nil {
+			m.Pref = ""
+		}
+		members = append(members, m)
 	}
 	var me string
 	var chat []chatMessage

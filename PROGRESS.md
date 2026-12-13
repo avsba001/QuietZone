@@ -1,5 +1,11 @@
 # 验证进度 · 2026-12-13
 
+## 发言模式、强制闭麦与成员音量
+
+- 实时电平、可拖动阈值和成员发言灯已接入。语音检测为电平门限，调节时清除旧回差状态。音量按浏览器标识在收听方本地记忆。强制闭麦撤销旧语音凭证和直连，解除后保持手动静音。
+- 本地 Linux 通过 npm ci、npm run build、go test ./...、bash tests/check.sh、node tests/wasm.cjs、sha256sum -c SHA256SUMS。tests/channels.mjs 指定本地 Chromium 通过，覆盖改昵称重入、音量与阈值记忆、管理员操作、离线合成波形、实时振荡器触发和停止、采集释放。
+- tests/media.mjs 加入直连中途强制闭麦、只听及手动恢复，已检查语法。本环境未完成 LiveKit 双端收发包与真机听感验证，下一步按 README 在可运行 LiveKit 的主机回归并实测手机。未修改部署主机。
+
 ## 清理旧单房间原型
 
 - 删除旧 Node 服务、单房间前端、旧控制测试及其独占的 ws 副本。LiveKit 仅由 npm 依赖打包，不再额外下载 UMD 脚本。npm run build 直接构建频道树，Docker 和 CI 使用相同入口。

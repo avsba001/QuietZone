@@ -3,7 +3,7 @@ import type { Room } from 'livekit-client'
 export const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)
 
 import type {Profile} from './profile'
-export function startDirect(room:Room, token:string, channel:number, mic:MediaStreamTrack, routes:Set<string>, setOutput:(p:HTMLMediaElement)=>Promise<void>,profile:Profile) {
+export function startDirect(room:Room, token:string, channel:number, mic:MediaStreamTrack, routes:Set<string>, setOutput:(p:HTMLMediaElement)=>Promise<void>,profile:Profile,dispose:(p:HTMLMediaElement)=>void) {
   const ws = new WebSocket(location.origin.replace(/^http/,'ws')+'/api/direct')
   const edges = new Map<string,{close:()=>void; receive:(data:any)=>void}>()
   let stopped=false
@@ -27,7 +27,7 @@ export function startDirect(room:Room, token:string, channel:number, mic:MediaSt
     function close(){
       if(closed)return
       closed=true;edges.delete(edge);clearTimeout(timeout);clearInterval(health);pc.close()
-      if(player){player.pause();player.srcObject=null;player.remove()}
+      if(player){dispose(player);player.pause();player.srcObject=null;player.remove()}
       if(routes.delete(peer))sub(true)
     }
     function fail(){if(!closed){close();send({edge,close:true})}}
