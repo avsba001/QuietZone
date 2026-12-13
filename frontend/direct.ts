@@ -2,7 +2,8 @@ import type { Room } from 'livekit-client'
 
 export const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)
 
-export function startDirect(room:Room, token:string, channel:number, mic:MediaStreamTrack, routes:Set<string>, setOutput:(p:HTMLMediaElement)=>Promise<void>) {
+import type {Profile} from './profile'
+export function startDirect(room:Room, token:string, channel:number, mic:MediaStreamTrack, routes:Set<string>, setOutput:(p:HTMLMediaElement)=>Promise<void>,profile:Profile) {
   const ws = new WebSocket(location.origin.replace(/^http/,'ws')+'/api/direct')
   const edges = new Map<string,{close:()=>void; receive:(data:any)=>void}>()
   let stopped=false
@@ -62,14 +63,23 @@ export function startDirect(room:Room, token:string, channel:number, mic:MediaSt
           for(const ice of queued.splice(0))await pc.addIceCandidate(ice)
           if(data.sdp.type==='answer')return
         }
-        await pc.setLocalDescription()
+        const desc=pc.remoteDescription?await pc.createAnswer():await pc.createOffer()
+        const opus=desc.sdp?.match(/^a=rtpmap:(\d+) opus\//mi)?.[1]
+        if(opus&&desc.sdp){
+          const fmt=new RegExp(`^a=fmtp:${opus} ([^\\r\\n]+)`,'m')
+          desc.sdp=desc.sdp.replace(fmt,(_,params:string)=>{
+            const rest=params.split(';').filter(v=>!/^\s*(stereo|sprop-stereo|usedtx|maxaveragebitrate)=/.test(v))
+            return `a=fmtp:${opus} ${[...rest,`stereo=${+profile.stereo}`,`sprop-stereo=${+profile.stereo}`,`usedtx=${+profile.dtx}`,`maxaveragebitrate=${profile.kbps*1000}`].join(';')}`
+          })
+        }
+        await pc.setLocalDescription(desc)
         if(!closed)emit({sdp:pc.localDescription})
       }).catch(fail)
     }
     edges.set(edge,{close,receive})
     const sender=pc.addTrack(mic,new MediaStream([mic]))
     const params=sender.getParameters()
-    if(params.encodings.length){params.encodings[0].maxBitrate=48000;void sender.setParameters(params).catch(()=>{})}
+    if(params.encodings.length){params.encodings[0].maxBitrate=profile.kbps*1000;void sender.setParameters(params).catch(fail)}
     if(offer)receive()
   }
   ws.onmessage=e=>{

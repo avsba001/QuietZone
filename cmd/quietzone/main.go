@@ -19,9 +19,11 @@ import (
 )
 
 type channel struct {
-	ID     int    `json:"id"`
-	Parent int    `json:"parent"`
-	Name   string `json:"name"`
+	Audio   audioProfile `json:"audio"`
+	Inherit bool         `json:"inherit"`
+	ID      int          `json:"id"`
+	Parent  int          `json:"parent"`
+	Name    string       `json:"name"`
 }
 
 type member struct {
@@ -92,6 +94,8 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	}
 	var input struct {
 		Anchor                 int
+		Audio                  audioProfile
+		Inherit                bool
 		Name, Password, Member string
 		Action                 string
 		Channel                int
@@ -152,6 +156,15 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := a.placeChannel(input.Action, input.Channel, input.Name, input.Anchor); err != nil {
 			http.Error(w, err.Error(), 409)
+			return
+		}
+	case "/api/audio":
+		if self == nil || !self.Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		if err := a.setAudio(input.Channel, input.Audio, input.Inherit); err != nil {
+			http.Error(w, err.Error(), 400)
 			return
 		}
 	case "/api/voice":

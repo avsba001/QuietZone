@@ -54,6 +54,20 @@ try {
     await connected(p)
   }
   await Promise.all([audible(owner),audible(guest)])
+  const quality=async level=>{
+    await button(owner,'频道音质').click()
+    await owner.getByLabel('音质档位').selectOption(String(level))
+    await button(owner,'保存音质').click()
+    await expect(owner.locator('.quality')).not.toBeVisible()
+  }
+  const rates=p=>p.evaluate(()=>window.connections.filter(c=>c.connectionState==='connected').flatMap(c=>c.getSenders().filter(s=>s.track?.kind==='audio').map(s=>s.getParameters().encodings[0]?.maxBitrate)))
+  await expect(button(guest,'频道音质')).toHaveCount(0)
+  await quality(7)
+  for(const p of [owner,guest]){
+    await expect.poll(()=>rates(p),{timeout:15000}).toContain(64000)
+    await audible(p)
+  }
+  console.log('SFU 64 kbps profile verified')
   async function direct(p,yes){
     await button(p,'设置').click()
     await p.getByLabel('允许 P2P 直连').setChecked(yes)
@@ -75,6 +89,8 @@ try {
   await route('true')
   await direct(guest,true)
   await route('direct')
+  for(const p of [owner,guest])await expect.poll(()=>rates(p)).toEqual([64000,64000])
+  console.log('P2P 64 kbps profile verified')
   await guest.evaluate(()=>{
     const track=document.querySelector('audio[data-qz-voice="direct"]').srcObject.getAudioTracks()[0]
     const pc=window.connections.find(c=>c.getReceivers().some(r=>r.track===track))
@@ -94,6 +110,13 @@ try {
   await button(guest,'静音').click()
   await expect(button(guest,'取消静音')).toBeVisible()
   const count=await captures(guest)
+  await owner.locator('.tree-name').filter({hasText:'大厅'}).click()
+  await quality(9)
+  await expect.poll(()=>rates(owner),{timeout:15000}).toContain(128000)
+  await expect(guest.locator('.details .hint')).toContainText('128 kbps')
+  await connected(guest)
+  expect(await captures(guest)).toBe(count)
+  console.log('Music profile and mute retention verified')
   await guest.locator('.tree-name').filter({hasText:'讨论室'}).dblclick()
   await expect(guest.locator('footer strong')).toHaveText('讨论室')
   await connected(guest)

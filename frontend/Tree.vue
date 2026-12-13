@@ -5,13 +5,23 @@ import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, PhoneOff } from 'lucide-vue-next'
 import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines } from 'lucide-vue-next'
-type Channel = { id: number; parent: number; name: string }
+import AudioProfile from './AudioProfile.vue'
+import {publishOptions,type Profile} from './profile'
+type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
+const editor=ref<InstanceType<typeof AudioProfile>>()
 type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean }
 type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean }
 const snapshot = ref<Snapshot>({ channels: [], members: [], self: '' })
 const collapsed = ref(new Set<number>())
 const me = computed(() => snapshot.value.members.find(m => m.id === snapshot.value.self))
 const current = computed(() => snapshot.value.channels.find(c => c.id === me.value?.channel))
+const profile=computed(()=>current.value?.audio??{level:6,kbps:48,music:false,stereo:false,dtx:true})
+async function saveAudio(channel:number,audio:Profile,inherit:boolean){
+  if(busy.value)throw Error('正在同步，请稍后重试')
+  busy.value=true
+  try{snapshot.value=await request<Snapshot>('audio',{channel,audio,inherit})}
+  finally{busy.value=false}
+}
 const rows = computed(() => {
   const visible: { channel: Channel; level: number; children: boolean }[] = []
   const visited = new Set<number>()
@@ -133,7 +143,7 @@ function syncDirect(){
   if(!room||!me.value||mobile||me.value.blocked||!allowDirect.value||muted.value||audioState.value!=='已连接语音')return
   const track=room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack
   if(track?.readyState==='live'){
-    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput)}catch{/* SFU remains subscribed */}
+    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value)}catch{/* SFU remains subscribed */}
   }
 }
 watch([allowDirect,()=>me.value?.blocked],syncDirect)
@@ -157,7 +167,9 @@ function hangup() {
 async function connectAudio() {
   const channel = me.value?.channel
   if (!channel || room) return
-  const next = room = new Room({audioCaptureDefaults:{deviceId:input.value||undefined}})
+  const p=profile.value
+  const capture={deviceId:input.value||undefined,channelCount:p.stereo?2:1,echoCancellation:!p.music,noiseSuppression:!p.music,autoGainControl:!p.music}
+  const next = room = new Room({audioCaptureDefaults:capture})
   active.value = true
   audioState.value = '正在连接语音'
   const attached = new Map<object,HTMLMediaElement>()
@@ -196,7 +208,7 @@ async function connectAudio() {
     if(room!==next) return
     await next.connect(location.origin.replace(/^http/,'ws'),grant.token)
     if(room!==next) { await next.disconnect(); return }
-    if(!muted.value) await next.localParticipant.setMicrophoneEnabled(true,{}, {audioPreset:{maxBitrate:48000},dtx:true})
+    if(!muted.value) await next.localParticipant.setMicrophoneEnabled(true,capture,publishOptions(p))
     if(room!==next) { await next.disconnect(); return }
     audioState.value='已连接语音'
     syncDirect()
@@ -204,7 +216,12 @@ async function connectAudio() {
     if(room===next) { hangup(); audioState.value='语音连接失败，请检查服务与麦克风权限' }
   }
 }
-watch(() => me.value?.channel, (channel) => {
+watch(()=>{
+  const state=snapshot.value
+  const id=state.members.find(member=>member.id===state.self)?.channel
+  return JSON.stringify([id,state.channels.find(c=>c.id===id)?.audio])
+},()=>{
+  const channel=me.value?.channel
   const follow=active.value && channel && snapshot.value.voice
   hangup()
   if (!channel) muted.value=false
@@ -247,7 +264,7 @@ async function toggleMic(){
   const enable=muted.value
   if(!enable){muted.value=true;syncDirect()}
   try{
-    await r.localParticipant.setMicrophoneEnabled(enable,{}, {audioPreset:{maxBitrate:48000},dtx:true})
+    await r.localParticipant.setMicrophoneEnabled(enable,{},publishOptions(profile.value))
     if(room===r){muted.value=!enable;syncDirect()}
     else await r.disconnect()
   }catch{if(room===r){hangup();editError.value='麦克风切换失败，已断开语音'}}
@@ -261,6 +278,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
 </script>
 <template>
 <div class="workspace desk" :data-theme="theme">
+ <AudioProfile v-if="me?.admin" ref="editor" :save="saveAudio"/>
  <header class="top"><div class="brand"><span class="mark"><AudioLines :size="21"/></span>QuietZone</div><span>{{me?.name || '未加入'}} {{me?.admin?' · 管理员':''}}</span><button @click="openSettings"><Settings2/>设置</button></header>
  <dialog ref="settings" class="preferences" aria-labelledby="settings-title">
   <div class="section-heading"><h2 id="settings-title">设置</h2><button @click="settings?.close()">完成</button></div>
@@ -297,6 +315,8 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="me.admin&&target.id!==me.id" @click="policy(target)">{{target.blocked?'允许直连':'禁止直连'}}</button>
  <form v-if="me.admin&&target.id!==me.id" @submit.prevent="move"><label>目标频道<select v-model="destination"><option v-for="r in rows" :key="r.channel.id" :value="r.channel.id">{{r.channel.name}}</option></select></label><button :disabled="destination===target.channel">移动</button></form></template>
  <template v-else-if="focusChannel"><span class="label">频道详情 · {{snapshot.channels.find(c=>c.id===focusChannel?.parent)?.name??'顶级'}}</span><h1>{{focusChannel.name}}</h1>
+ <p class="hint">Opus · {{focusChannel.audio.level?`第 ${focusChannel.audio.level} 档`:'自定义'}} · {{focusChannel.audio.kbps}} kbps · {{focusChannel.audio.music?'音乐':'语音'}} · {{focusChannel.audio.stereo?'双声道':'单声道'}}{{focusChannel.inherit?' · 跟随父频道':''}}</p>
+ <button v-if="me.admin" @click="editor?.open(focusChannel)"><Settings2/>频道音质</button>
  <button v-if="focusChannel.id!==me.channel" class="primary" @click="change(focusChannel.id)"><Headphones/>进入频道</button>
  <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
  <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><UserRound/>{{m.name}}</button></template>
@@ -307,7 +327,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
  <div v-if="menu" class="popup" :style="{left:menu.x+'px',top:menu.y+'px'}">
  <template v-if="target"><button @click="change(target.channel)"><Headphones/>进入所在频道</button><button v-if="me?.admin&&target.id!==me.id" @click="moveHere(target.id)">移到我的频道</button></template>
- <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
+ <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button @click="editor?.open(node)">频道音质</button><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
 </div></template>
 <style>
 .preferences{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:14px;width:min(94vw,490px);padding:20px;max-height:90dvh;overflow:auto}
