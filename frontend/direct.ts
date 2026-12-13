@@ -1,0 +1,88 @@
+import type { Room } from 'livekit-client'
+
+export const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)
+
+export function startDirect(room:Room, token:string, channel:number, mic:MediaStreamTrack, routes:Set<string>, setOutput:(p:HTMLMediaElement)=>Promise<void>) {
+  const ws = new WebSocket(location.origin.replace(/^http/,'ws')+'/api/direct')
+  const edges = new Map<string,{close:()=>void; receive:(data:any)=>void}>()
+  let stopped=false
+  function send(payload:object){if(ws.readyState===1)ws.send(JSON.stringify(payload))}
+  ws.onopen=()=>send({token,channel})
+  function create(edge:string,peer:string,offer:boolean,stun:string){
+    const pc=new RTCPeerConnection({iceServers:stun?[{urls:stun}]:[]})
+    let player:HTMLAudioElement|undefined,track:MediaStreamTrack|undefined,closed=false
+    const emit=(data:object)=>send({edge,data})
+    const sub=(yes:boolean)=>{
+      for(const participant of room.remoteParticipants.values()){
+        if(participant.identity.split('-')[0]!==peer)continue
+        participant.audioTrackPublications.forEach(p=>p.setSubscribed(yes))
+      }
+    }
+    const timeout=window.setTimeout(fail,12000)
+    // A locally closed RTCPeerConnection may not dispatch a final state event.
+    const health=window.setInterval(()=>{
+      if(pc.signalingState==='closed'||pc.iceConnectionState==='failed'||track?.readyState==='ended')fail()
+    },750)
+    function close(){
+      if(closed)return
+      closed=true;edges.delete(edge);clearTimeout(timeout);clearInterval(health);pc.close()
+      if(player){player.pause();player.srcObject=null;player.remove()}
+      if(routes.delete(peer))sub(true)
+    }
+    function fail(){if(!closed){close();send({edge,close:true})}}
+    async function check(){
+      if(closed)return
+      if(['failed','disconnected','closed'].includes(pc.connectionState)){fail();return}
+      if(player||!track||track.muted||pc.connectionState!=='connected')return
+      const audio=player=new Audio()
+      audio.dataset.qzVoice='direct';audio.dataset.peer=peer
+      audio.muted=true;audio.srcObject=new MediaStream([track]);document.body.append(audio)
+      try{
+        await setOutput(audio)
+        if(closed)return
+        await audio.play()
+        if(closed)return
+        clearTimeout(timeout)
+        routes.add(peer)
+        document.querySelectorAll<HTMLAudioElement>(`audio[data-peer="${peer}"][data-qz-voice="true"]`).forEach(p=>p.pause())
+        sub(false);audio.muted=false
+      }catch{fail()}
+    }
+    pc.onicecandidate=e=>{if(e.candidate&&!closed)emit({ice:e.candidate})}
+    pc.onconnectionstatechange=check
+    pc.ontrack=e=>{track=e.track;track.onunmute=check;track.onended=fail;track.onmute=()=>{if(player)fail()};void check()}
+    let chain=Promise.resolve()
+    const queued:RTCIceCandidateInit[]=[]
+    function receive(data?:{ice?:RTCIceCandidateInit;sdp?:RTCSessionDescriptionInit}){
+      chain=chain.then(async()=>{
+        if(closed)return
+        if(data?.ice){if(pc.remoteDescription)await pc.addIceCandidate(data.ice);else queued.push(data.ice);return}
+        if(data?.sdp){
+          await pc.setRemoteDescription(data.sdp)
+          for(const ice of queued.splice(0))await pc.addIceCandidate(ice)
+          if(data.sdp.type==='answer')return
+        }
+        await pc.setLocalDescription()
+        if(!closed)emit({sdp:pc.localDescription})
+      }).catch(fail)
+    }
+    edges.set(edge,{close,receive})
+    const sender=pc.addTrack(mic,new MediaStream([mic]))
+    const params=sender.getParameters()
+    if(params.encodings.length){params.encodings[0].maxBitrate=48000;void sender.setParameters(params).catch(()=>{})}
+    if(offer)receive()
+  }
+  ws.onmessage=e=>{
+    if(stopped)return
+    const m=JSON.parse(e.data)
+    if(m.close)edges.get(m.edge)?.close()
+    else if(m.peer){try{create(m.edge,m.peer,m.offer,m.stun)}catch{send({edge:m.edge,close:true})}}
+    else edges.get(m.edge)?.receive(m.data)
+  }
+  function stop(){
+    if(stopped)return
+    stopped=true;ws.close();for(const edge of edges.values())edge.close()
+  }
+  ws.onclose=stop
+  return stop
+}

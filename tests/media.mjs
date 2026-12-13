@@ -54,6 +54,43 @@ try {
     await connected(p)
   }
   await Promise.all([audible(owner),audible(guest)])
+  async function direct(p,yes){
+    await button(p,'设置').click()
+    await p.getByLabel('允许 P2P 直连').setChecked(yes)
+    await button(p,'完成').click()
+  }
+  async function route(kind){
+    for (const p of [owner,guest]){
+      await expect(p.locator(`audio[data-qz-voice="${kind}"]`)).toHaveCount(1,{timeout:12000})
+      await expect(p.locator('audio[data-qz-voice]')).toHaveCount(1)
+      const n=await packets(p)
+      await expect.poll(()=>packets(p)).toBeGreaterThan(n+5)
+    }
+    console.log('Verified route:',kind)
+  }
+  await direct(owner,true)
+  await direct(guest,true)
+  await route('direct')
+  await direct(guest,false)
+  await route('true')
+  await direct(guest,true)
+  await route('direct')
+  await guest.evaluate(()=>{
+    const track=document.querySelector('audio[data-qz-voice="direct"]').srcObject.getAudioTracks()[0]
+    const pc=window.connections.find(c=>c.getReceivers().some(r=>r.track===track))
+    if(!pc)throw Error('Direct transport missing')
+    pc.close()
+  })
+  await route('true')
+  await direct(guest,false)
+  await route('true')
+  await direct(guest,true)
+  await route('direct')
+  await owner.locator('.tree-member').filter({hasText:'Guest'}).click()
+  await button(owner,'禁止直连').click()
+  await route('true')
+  await direct(owner,false)
+  await button(owner,'允许直连').click()
   await button(guest,'静音').click()
   await expect(button(guest,'取消静音')).toBeVisible()
   const count=await captures(guest)
@@ -83,7 +120,7 @@ try {
   const {token}=await old.json()
   await guest.route('**/api/tree',r=>r.fulfill({json:state}))
   await owner.locator('.tree-member').filter({hasText:'Guest'}).click()
-  await owner.locator('select').selectOption('3')
+  await owner.getByLabel('目标频道').selectOption('3')
   await button(owner,'移动').click()
   await expect(owner.locator('audio[data-qz-voice]')).toHaveCount(0)
   await expect(guest.locator('footer')).toContainText('未连接语音')

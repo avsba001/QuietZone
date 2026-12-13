@@ -1,5 +1,7 @@
 # QuietZone
 
+Go 频道版：右上角设置可选择音频设备、音量、主题和直连。双方主动开启 P2P 后可能互见公网 IP；仍向 SFU 发布语音。服务端 `QUIETZONE_DISABLE_P2P=1` 可全局禁用，`QUIETZONE_STUN` 可选单个 STUN 地址，未设时只收集本地候选。反代 `/api/direct` 须支持 WebSocket 并透传 Host（含端口），与 `/rtc` 一样转给 Go。
+
 Go 频道树更新：支持管理员管理和拖拽排序、可选 LiveKit 语音。构建频道树后可运行 `go test ./...`、`npx playwright install chromium --only-shell`、`node tests/channels.mjs`。另将 `LIVEKIT_BIN` 指向 LiveKit 1.9.9 可执行文件并运行 `node tests/media.mjs` 做本机合成音频回归。前述 Go 功能未替换 Docker 版 05a。
 
 [![Container](https://github.com/avsba001/QuietZone/actions/workflows/container.yml/badge.svg)](https://github.com/avsba001/QuietZone/actions/workflows/container.yml)

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { mobile, startDirect } from './direct'
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, PhoneOff } from 'lucide-vue-next'
 import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines } from 'lucide-vue-next'
 type Channel = { id: number; parent: number; name: string }
-type Member = { id: string; channel: number; name: string; admin: boolean }
+type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean }
 type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean }
 const snapshot = ref<Snapshot>({ channels: [], members: [], self: '' })
 const collapsed = ref(new Set<number>())
@@ -93,7 +94,54 @@ const players = new Set<HTMLMediaElement>()
 const muted=ref(false)
 let closing=Promise.resolve()
 let changingMic=false
+const allowDirect=ref(false), outputVolume=ref(100)
+const settings=ref<HTMLDialogElement>(), devices=ref<MediaDeviceInfo[]>([])
+const input=ref(''), output=ref(''),theme=ref('dark'), audioError=ref('')
+const sinkAvailable='setSinkId' in HTMLMediaElement.prototype
+const storageKey='quietzone.settings.v1'
+try{
+ const saved=JSON.parse(localStorage.getItem(storageKey)||'{}')
+ allowDirect.value=!mobile&&saved.direct===true
+ if(Number.isInteger(saved.volume)&&saved.volume>=0&&saved.volume<=100)outputVolume.value=saved.volume
+ theme.value=saved.theme==='light'?'light':'dark'
+ if(typeof saved.input==='string')input.value=saved.input
+ if(sinkAvailable&&typeof saved.output==='string')output.value=saved.output
+}catch{}
+async function listDevices(){
+ try{devices.value=await navigator.mediaDevices.enumerateDevices()}catch{audioError.value='无法读取设备，请检查浏览器权限'}
+}
+function openSettings(){audioError.value='';settings.value?.showModal();void listDevices()}
+async function setOutput(player:HTMLMediaElement){
+ player.volume=outputVolume.value/100
+ if(sinkAvailable)try{await player.setSinkId(output.value)}catch{audioError.value='播放设备不可用，请选择系统默认设备'}
+}
+watch([input,output,theme,allowDirect,outputVolume],()=>{
+ try{localStorage.setItem(storageKey,JSON.stringify({direct:allowDirect.value,volume:outputVolume.value,input:input.value,output:output.value,theme:theme.value}))}catch{audioError.value='浏览器不允许记住设置'}
+})
+watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('audio[data-qz-voice]').forEach(setOutput))
+watch(input,async id=>{
+ const r=room
+ if(!r||!active.value)return
+ stopDirect?.()
+ try{await r.switchActiveDevice('audioinput',id||'default')}catch{audioError.value='切换失败，请选择可用的麦克风'}
+ if(r===room)syncDirect()
+})
+const routes=ref(new Set<string>())
+let stopDirect:(()=>void)|undefined
+function syncDirect(){
+  stopDirect?.();stopDirect=undefined
+  if(!room||!me.value||mobile||me.value.blocked||!allowDirect.value||muted.value||audioState.value!=='已连接语音')return
+  const track=room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack
+  if(track?.readyState==='live'){
+    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput)}catch{/* SFU remains subscribed */}
+  }
+}
+watch([allowDirect,()=>me.value?.blocked],syncDirect)
+function policy(m:Member){return run(async()=>{
+ snapshot.value=await request<Snapshot>('direct-policy',{member:m.id,action:m.blocked?'allow':'block'})
+})}
 function hangup() {
+  stopDirect?.();stopDirect=undefined
   const previous = room
   room = undefined
   active.value = false
@@ -109,15 +157,19 @@ function hangup() {
 async function connectAudio() {
   const channel = me.value?.channel
   if (!channel || room) return
-  const next = room = new Room()
+  const next = room = new Room({audioCaptureDefaults:{deviceId:input.value||undefined}})
   active.value = true
   audioState.value = '正在连接语音'
   const attached = new Map<object,HTMLMediaElement>()
-  next.on(RoomEvent.TrackSubscribed, track => {
+  next.on(RoomEvent.TrackSubscribed, (track,pub,participant) => {
+    const peer=participant.identity.split('-')[0]
+    if(routes.value.has(peer)){pub.setSubscribed(false);return}
     if (room !== next || track.kind !== Track.Kind.Audio) return
     if(attached.has(track))return
     const player = track.attach()
     player.dataset.qzVoice='true'
+    player.dataset.peer=peer
+    void setOutput(player)
     attached.set(track,player)
     players.add(player)
     document.body.append(player)
@@ -147,6 +199,7 @@ async function connectAudio() {
     if(!muted.value) await next.localParticipant.setMicrophoneEnabled(true,{}, {audioPreset:{maxBitrate:48000},dtx:true})
     if(room!==next) { await next.disconnect(); return }
     audioState.value='已连接语音'
+    syncDirect()
   } catch {
     if(room===next) { hangup(); audioState.value='语音连接失败，请检查服务与麦克风权限' }
   }
@@ -192,10 +245,10 @@ async function toggleMic(){
   if(!r||changingMic)return
   changingMic=true
   const enable=muted.value
-  if(!enable) muted.value=true
+  if(!enable){muted.value=true;syncDirect()}
   try{
     await r.localParticipant.setMicrophoneEnabled(enable,{}, {audioPreset:{maxBitrate:48000},dtx:true})
-    if(room===r)muted.value=!enable
+    if(room===r){muted.value=!enable;syncDirect()}
     else await r.disconnect()
   }catch{if(room===r){hangup();editError.value='麦克风切换失败，已断开语音'}}
   finally{changingMic=false}
@@ -207,8 +260,24 @@ onMounted(()=>{window.addEventListener('click',dismiss);window.addEventListener(
 onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.removeEventListener('keydown',escape)})
 </script>
 <template>
-<div class="workspace desk">
- <header class="top"><div class="brand"><span class="mark"><AudioLines :size="21"/></span>QuietZone</div><span>{{me?.name || '未加入'}} {{me?.admin?' · 管理员':''}}</span></header>
+<div class="workspace desk" :data-theme="theme">
+ <header class="top"><div class="brand"><span class="mark"><AudioLines :size="21"/></span>QuietZone</div><span>{{me?.name || '未加入'}} {{me?.admin?' · 管理员':''}}</span><button @click="openSettings"><Settings2/>设置</button></header>
+ <dialog ref="settings" class="preferences" aria-labelledby="settings-title">
+  <div class="section-heading"><h2 id="settings-title">设置</h2><button @click="settings?.close()">完成</button></div>
+  <fieldset><legend>语音设备</legend>
+   <label>麦克风<select v-model="input"><option value="">系统默认</option><option v-for="(d,i) in devices.filter(d=>d.kind==='audioinput'&&d.deviceId&&d.deviceId!=='default')" :key="d.deviceId" :value="d.deviceId">{{d.label||`麦克风 ${i+1}`}}</option></select></label>
+   <label>扬声器<select v-model="output" :disabled="!sinkAvailable"><option value="">系统默认</option><option v-for="(d,i) in devices.filter(d=>d.kind==='audiooutput'&&d.deviceId&&d.deviceId!=='default')" :key="d.deviceId" :value="d.deviceId">{{d.label||`扬声器 ${i+1}`}}</option></select></label>
+   <label>播放音量 {{outputVolume}}%<input type="range" min="0" max="100" v-model.number="outputVolume"></label>
+   <p class="hint">设备列表不完整时，请先连接语音授权麦克风，再打开设置。</p>
+  </fieldset>
+  <fieldset><legend>连接方式</legend>
+   <label><input type="checkbox" v-model="allowDirect" :disabled="mobile||me?.blocked"> 允许 P2P 直连</label>
+   <p class="hint">{{mobile?'移动端仅通过服务器转发。':me?.blocked?'管理员已禁止你直连。':'双方开启后优先直连，可能向对方暴露公网 IP。直连失败时由服务器转发。'}}</p>
+   <p>{{active?`直连 ${routes.size} 人 · 保留 SFU 连接`:'未连接语音'}}</p>
+  </fieldset>
+  <label>外观<select v-model="theme"><option value="dark">深色</option><option value="light">浅色</option></select></label>
+  <p role="alert">{{audioError}}</p><small>设置即时生效，保存在此浏览器。</small>
+ </dialog>
  <div class="panes">
  <aside @scroll="dismiss">
  <div class="section-heading"><h2>频道</h2><span class="tag">{{snapshot.members.length}} / {{snapshot.maxUsers??'…'}}</span><button v-if="me?.admin" @click="edit('create',0)"><Plus/>新增频道</button></div>
@@ -224,6 +293,8 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <section class="details" @scroll="dismiss">
  <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24"></label><label>管理员口令（访客留空）<input type="password" v-model="password"></label><button class="primary">加入</button></form></template>
  <template v-else-if="target"><span class="label">成员详情</span><h1>{{target.name}}</h1><p>{{target.admin?'管理员':'访客'}} · {{snapshot.channels.find(c=>c.id===target?.channel)?.name}}</p>
+ <p v-if="target.id!==me.id&&target.channel===me.channel&&active">{{routes.has(target.id)?'P2P 直连':'SFU 优先或等待音轨'}}</p>
+ <button v-if="me.admin&&target.id!==me.id" @click="policy(target)">{{target.blocked?'允许直连':'禁止直连'}}</button>
  <form v-if="me.admin&&target.id!==me.id" @submit.prevent="move"><label>目标频道<select v-model="destination"><option v-for="r in rows" :key="r.channel.id" :value="r.channel.id">{{r.channel.name}}</option></select></label><button :disabled="destination===target.channel">移动</button></form></template>
  <template v-else-if="focusChannel"><span class="label">频道详情 · {{snapshot.channels.find(c=>c.id===focusChannel?.parent)?.name??'顶级'}}</span><h1>{{focusChannel.name}}</h1>
  <button v-if="focusChannel.id!==me.channel" class="primary" @click="change(focusChannel.id)"><Headphones/>进入频道</button>
@@ -239,5 +310,9 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
 </div></template>
 <style>
+.preferences{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:14px;width:min(94vw,490px);padding:20px;max-height:90dvh;overflow:auto}
+.preferences::backdrop{background:#0008}.preferences fieldset{border:1px solid var(--line);border-radius:10px;margin:14px 0;padding:14px;min-width:0}
+.preferences label{display:flex;align-items:center;gap:8px;margin:8px 0}.preferences select,.preferences input[type=range]{margin-left:auto;width:60%;min-width:0;accent-color:var(--accent)}
+.preferences legend{color:var(--accent);font-weight:600}.preferences small{color:var(--muted)}
 .desk{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}.desk .top{height:54px}.desk button{display:inline-flex;gap:7px;align-items:center;min-height:34px;overflow-wrap:anywhere}.desk svg{width:16px;height:16px;flex:none}.desk .panes{display:grid;grid-template-columns:clamp(260px,25%,370px) minmax(0,1fr);min-height:0}.desk aside,.desk .details{overflow:auto;padding:14px;overflow-wrap:anywhere}.desk aside{background:var(--panel);border-right:1px solid var(--line)}.desk .details{padding:26px}.desk h1,.desk h2{margin:10px 0}.desk .line,.desk footer,.desk .tools{display:flex;align-items:center}.desk .tools{flex-wrap:wrap;gap:6px;margin:14px 0}.desk .line button,.desk .tree-member,.desk .popup button{background:transparent;border:0;text-align:left;padding:6px}.desk .line button:hover,.desk .popup button:hover,.desk .tree-member:hover,.desk .chosen{background:var(--selection);color:var(--accent)}.desk .space,.desk .disclose{flex:0 0 28px}.desk .tree-name{flex:1;min-width:0}.desk .tree-member{margin-left:30px;width:calc(100% - 30px)}.desk .before{box-shadow:inset 0 2px var(--accent)}.desk .after{box-shadow:inset 0 -2px var(--accent)}.desk .inside{outline:2px solid var(--accent)}.rootzone{position:sticky;bottom:0;background:var(--panel);border:1px dashed var(--muted);padding:12px;text-align:center}.desk footer{padding:10px 16px;background:var(--panel);border-top:1px solid var(--line);gap:8px;flex-wrap:wrap}.desk footer>div{margin-right:auto;overflow-wrap:anywhere}.desk .popup{position:fixed;z-index:10;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px;width:195px;max-height:90dvh;overflow:auto;box-shadow:0 6px 25px #0005}.desk .popup button{display:flex;width:100%}.desk select{max-width:100%;height:36px}.desk [role=alert]{color:var(--danger)}@media(max-width:650px){.desk .panes{grid-template-columns:100%;grid-template-rows:45% 55%}.desk .details{padding:12px}.desk .top{padding:0 10px}.desk form{grid-template-columns:1fr}.desk footer{padding:6px}}
 </style>

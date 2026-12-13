@@ -99,6 +99,7 @@ func (a *app) expireSessions() {
 
 // Called under the session lock. Snapshot identity before the channel changes.
 func (a *app) revoke(s *session) {
+	detachDirect(s)
 	if a.media == nil {
 		return
 	}
