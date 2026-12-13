@@ -1,52 +1,70 @@
 # QuietZone
 
-Go 频道版：管理员右键频道 → 频道音质。Opus 10 档为 8/12/16/24/32/48/64/96/128/192 kbps，支持自定义 6–320 kbps。新子频道默认动态继承，已有频道默认第 6 档。切档会短暂重连语音；音乐模式请求关闭回声消除、降噪及自动增益，建议戴耳机。码率为发送上限，双声道和 DTX 以设备与协商为准。
-
-Go 频道版：右上角设置可选择音频设备、音量、主题和直连。双方主动开启 P2P 后可能互见公网 IP；仍向 SFU 发布语音。服务端 `QUIETZONE_DISABLE_P2P=1` 可全局禁用，`QUIETZONE_STUN` 可选单个 STUN 地址，未设时只收集本地候选。反代 `/api/direct` 须支持 WebSocket 并透传 Host（含端口），与 `/rtc` 一样转给 Go。
-
-Go 频道树更新：支持管理员管理和拖拽排序、可选 LiveKit 语音。构建频道树后可运行 `go test ./...`、`npx playwright install chromium --only-shell`、`node tests/channels.mjs`。另将 `LIVEKIT_BIN` 指向 LiveKit 1.9.9 可执行文件并运行 `node tests/media.mjs` 做本机合成音频回归。前述 Go 功能未替换 Docker 版 05a。
-
 [![Container](https://github.com/avsba001/QuietZone/actions/workflows/container.yml/badge.svg)](https://github.com/avsba001/QuietZone/actions/workflows/container.yml)
 
-自托管网页语音实验项目。当前版本提供一个最多 10 人的测试频道、独立的 PC 降噪实验室和 WebRTC 回环诊断。**通话尚未接入 AI 降噪。** 请仅向可信测试人员开放。
+小范围自托管网页语音。默认 Docker 镜像运行 Go + Vue 3 频道版，使用 SQLite 保存频道和音质配置；LiveKit 作为第二个容器转发媒体。无需旧版 Node 镜像、Caddy、外部数据库或服务器 GPU。
 
-[开发交接](HANDOFF.md) · [验证进度](PROGRESS.md) · [模型来源](SOURCES.md) · [协作入口](AGENTS.md)
+[接手入口](AGENTS.md) · [技术交接](HANDOFF.md) · [验证进度](PROGRESS.md) · [模型来源](SOURCES.md)
 
-## Linux 快速部署
+## Linux 首次安装
 
-需要 Git、OpenSSL、Docker Engine 和 Compose v2。使用 host 网络，宿主机端口须空闲。与 8443 的旧版可并行，和 05a 共用端口，不能同时启动两个 05 系列实例。
+需要 Git、OpenSSL、Docker Engine 和 Docker Compose v2。使用 Linux host 网络，先确认端口空闲。请把示例 IP 换成客户端能够访问的服务器 IPv4。
 
 ```bash
 git clone https://github.com/avsba001/QuietZone.git
 cd QuietZone
-bash start.sh 服务器IPv4
+bash start.sh 192.0.2.10
+docker compose ps
+docker compose logs --tail 30 lab
 ```
 
-将最后一项替换为客户端可达的 IPv4。脚本首次生成 private/ 下的配置与口令，拉取应用镜像和 LiveKit，默认允许访客留空进入，只打印配置项（含管理员口令，请勿分享）。已有部署要开放访客，在 `private/lab.env` 设 `PIN=` 并重建 lab 容器；非空仍要求成员口令。后续启动沿用配置。不要分享 ADMIN、SECRET 或 tls/key.pem。
+首次启动生成 private/lab.env、private/livekit.yaml 和 TLS 证书。脚本显示 ADMIN，仅限管理员使用。PIN 默认为空，访客输入昵称即可进入。已有 PIN 会继续生效。服务目前限可信小范围测试，公网部署请设置 PIN 并限制可访问源。禁止公开 private、tls、data、日志中的令牌和口令。
 
-| 地址 | 用途 |
+| 地址或端口 | 用途 |
 | --- | --- |
-| https://服务器IPv4:8444/ | 混合语音频道 |
-| https://服务器IPv4:8444/lab/ | 降噪、试听、导出 JSON |
-| https://服务器IPv4:8444/probe-page | ICE、麦克风、WSS 回环检测 |
+| https://服务器IP:8444/ | Go 频道、设置、语音及文字聊天 |
+| https://服务器IP:8444/lab/ | 独立降噪实验室 |
+| https://服务器IP:8444/probe-page | 浏览器回环、ICE 和 WSS 诊断 |
+| TCP 8444 | 默认 HTTPS、控制信令、LiveKit 信令代理 |
+| TCP 7881 / UDP 7882 | LiveKit 媒体，NAT 后请原端口映射 |
+| 127.0.0.1:7880 | LiveKit 内部 API，只允许本机访问 |
 
-- 放行 TCP 8444、TCP 7881、UDP 7882 给测试用户。7880 保留给服务器内部信令。若在 NAT 后，映射媒体端口并检查 private/livekit.yaml 中 node_ip。
-- 用 `docker compose logs --tail 30 lab` 核对证书 SHA256 指纹。建议安装可信证书。部分浏览器会拒绝自签 WSS。启动脚本不会更改系统信任。
-- 初始使用 Google STUN 测试，第三方可见公网 IP。可在 private/lab.env 修改 STUN 或置空后重建 lab。P2P 可能向对端公开地址，关闭后仍可能通过 UDP 访问 SFU。
-- 老用户可在停用旧版 05a 后将原 private/ 和 tls/ 安全复制到新目录，再执行 bash start.sh。不要覆盖现有密钥。首次部署后换 IP 需同时更新 private/lab.env 的 HOSTS 和 private/livekit.yaml 的 node_ip，随后执行 docker compose up -d --force-recreate。
+管理员右键管理频道和音质，支持拖拽移动成员。默认全服 10 人，PC 双方主动开启 P2P 才会交换候选，最多 8 条。P2P 可能暴露公网地址，关闭后仍可能用 UDP。手机仅走 SFU。STUN 默认使用 Google，可在 private/lab.env 中修改或置空。频道音质支持继承、Opus 十档与自定义 6–320 kbps，默认 48 kbps 为发送上限。PC 通话可选择三种本地降噪，默认关闭，双声道和音乐模式绕过。多线程和 WebGPU 仅在实验室提供。
 
-## 更新及回滚
+## 从 05a 升级
+
+1. 记下当前 `docker compose images` 和 `git rev-parse HEAD`，备份 private/、tls/ 和已有 data/。不要在启动后覆盖这些目录。旧版 05a 没有频道数据库，首次运行新镜像将生成 data/channels.sqlite。
+2. 独立 Go 测试服的数据库不会自动导入。若要沿用，请先停止写入，用 SQLite 的 .backup 复制到空的 data/channels.sqlite。不得直接覆盖现有库。启动脚本检测到 private/channels.sqlite 且目标不存在时会暂停以免误建空库。
+3. 进入原仓库，执行下面的升级命令。已有配置无需重输 IP。升级会中断当前语音会话。
 
 ```bash
-cd QuietZone
 git pull --ff-only
 bash start.sh
 docker compose ps
+docker compose logs --tail 30 lab
 ```
 
-镜像地址为 `ghcr.io/avsba001/quietzone:latest`。若 GHCR 返回 denied，仓库所有者可将容器包可见性设为 Public，或者用有 read:packages 权限的账号执行 `docker login ghcr.io`。仓库公开和容器包权限独立。
+保留服务名 lab 和 sfu。数据库目录挂载至 /data，证书挂载至 /suite/tls。应用升级可只运行 `docker compose pull lab && docker compose up -d --no-deps lab`。停止使用 `docker compose down`。
 
-main 推送后运行测试、编译 RNNoise、校验模型与运行库、构建 Linux amd64/arm64 镜像。发布 latest 和 sha-完整提交号。v 开头的标签另发布同名镜像。PR 只运行检查。可在 Actions 手动运行。回滚时在项目 .env 设置 `QUIETZONE_TAG=sha-已成功发布的完整提交号` 再运行 bash start.sh。恢复追踪最新版时移除该设置。停止服务执行 `docker compose down`，保留 private/ 和 tls/。
+回滚时在项目根目录 .env 设置 QUIETZONE_TAG=sha-完整提交号，执行上述只更新应用的命令。旧 05a 可使用 sha-9311a47b98fe9a4194905ff4e2375c0f7cfe27c6（以已发布标签为准）。旧版不读 Go 频道库。切回新版本前去掉固定标签。若曾迁移数据库结构，使用与目标版本对应的停服备份。
+
+## 配置
+
+在 private/lab.env 配置，变更后运行 `docker compose up -d --no-deps --force-recreate lab`。
+
+| 设置 | 说明 |
+| --- | --- |
+| HOSTS | 逗号分隔的证书域名或 IP。变更公网 IP 也需修改 private/livekit.yaml 的 node_ip 并重建 sfu |
+| ADMIN / PIN | 管理员与可选服务器访客密码，二者不得相同 |
+| SECRET | 与 LiveKit 的 voicekey 一致，不要单独修改 |
+| STUN / QUIETZONE_DISABLE_P2P | STUN 地址；后者设为 1 时全局禁止直连 |
+| QUIETZONE_TLS=auto | 默认。启动时复用兼容的自签证书，在过期前一天内重启或新增地址时重签。核对应用日志中的 SHA256 |
+| QUIETZONE_TLS=custom | 自备 tls/cert.pem（完整链）和 tls/key.pem，不自动更新 |
+| QUIETZONE_TLS=proxy | 同时设置 QUIETZONE_LISTEN=127.0.0.1:8444，由宿主机反代终止 HTTPS |
+| QUIETZONE_TLS=disabled | 纯 HTTP/WS，仅限隔离测试；非本机浏览器通常无法使用麦克风，口令没有传输保护 |
+| QUIETZONE_LISTEN | 应用监听地址，默认 :8444 |
+
+反代必须将 /rtc、/rtc/、/api/direct 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口。
 
 ## 自定义降噪模型 CDN
 
@@ -64,21 +82,28 @@ DPDFNET_MODEL_URL=https://cdn.example.com/quietzone/dpdfnet_baseline.onnx
 - CDN 须直接返回文件（不重定向），使用浏览器信任的 HTTPS 证书，并发送 `Access-Control-Allow-Origin: *` 或允许 QuietZone 页面来源。建议为版本化文件开启 CDN 缓存。RNNoise 的 `rn.wasm` 包含模型及其推理代码；ONNX Runtime、Worker 和通话资源仍由容器提供。
 - 下载地址会公开给访问降噪实验室的浏览器，不要在 URL 中放访问令牌或其他密钥。客户端直接连接 CDN，CDN 可见客户端地址，但不会收到麦克风音频。
 
-## Go 频道树预览
+## 开发和发布
 
-需要 Go 1.25。PowerShell 先设置 `$env:QUIETZONE_BUILD_TREE='1'`，再执行 `npm ci`、`npm run build`、`go run ./cmd/quietzone`，打开 http://127.0.0.1:8445/。可通过环境变量 `QUIETZONE_ADMIN` 启用预览管理员；访客留空口令。当前不提供媒体，也不替换 05a。
-
-## 本地开发
-
-Node 22、OpenSSL、Python 3、Bash、curl、unzip、tar、sha256sum。先执行 `npm ci`、`npm run build`，再执行 `bash tests/check.sh`。完整构建使用下面的命令。大文件来自固定版本的依赖，运行时由容器本地提供。
+需要 Go 1.25、Node 22、Python 3、Bash、OpenSSL、curl、tar、unzip 和 sha256sum。前端构建产物和模型均不入 Git。Node 05a 源码仅留作旧版回归。
 
 ```bash
+npm ci
+npm run build
+bash tests/check.sh
+go test ./...
+bash tests/go-assets.sh
+QUIETZONE_BUILD_TREE=1 npm run build
+npx playwright install chromium --only-shell
+node tests/channels.mjs
 python3 -m venv /tmp/quietzone-build
 source /tmp/quietzone-build/bin/activate
 pip install ziglang==0.13.0
 bash prepare.sh
 node tests/wasm.cjs
 docker build -t quietzone:local .
+bash tests/container.sh quietzone:local
 ```
 
-Vue 首页构建到 `lab/room-ui.mjs` 和 `lab/room-ui.css`，由现有 Node HTTPS 服务和镜像提供。仅在本机预览时可设 `LISTEN_HOST=127.0.0.1`。实际通话还需要同机 LiveKit 和环境变量。首次使用请优先使用 Compose。当前验证范围见 [PROGRESS.md](PROGRESS.md)。
+本机预览 go run ./cmd/quietzone 默认仅监听 127.0.0.1:8445。启用媒体需配置 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET。设 LIVEKIT_BIN 指向 LiveKit 1.9.9 后用 QUIETZONE_TEST_DENOISE=1 node tests/media.mjs 做本机回归。
+
+GitHub Actions 的 channels 和 test 均通过后，启动实际 amd64 镜像检查，再发布 linux/amd64 和 linux/arm64。main 推送发布 latest，dev 分支推送发布 dev，v 开头的标签发布同名镜像，另有 sha-完整提交号。PR 只检查。latest 表示通过自动验证的主分支，公网音频验收状态见 PROGRESS.md。
