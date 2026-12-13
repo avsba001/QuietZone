@@ -1,5 +1,13 @@
 # QuietZone 开发交接
 
+## 当前版本 · 2026-12-13
+
+- 独立测试服运行应用提交 `e6b4b94`；未替换正式环境。部署只重建 Go 应用，LiveKit 未重启，原有频道数据和证书保留。旧应用和前端文件已留回滚副本；使用环境现有配置，勿提交私有部署文件。
+- 频道聊天在 `cmd/quietzone/chat.go` 和 `frontend/Tree.vue`。仅当前频道可读写，随频道状态约每 1.5 秒刷新；每频道内存保留最近 50 条，进程重启清空。管理员拖拽移人复用现有移人接口。
+- 静音停止麦克风采集并取消发布、撤下 P2P 发送；播放受限不再阻止静音。回声消除和自动增益可与 AI 同开；AI 与浏览器降噪不叠加。音乐模式绕过这些处理；手机和双声道仍不运行 AI。
+- 下一步：用两个真实设备和不同网络验证双向收音、静音与恢复、各模型听感和长时稳定性，以及公网 ICE 路径。HTTPS 与本地合成麦克风测试不代表这些项目已验收。
+
+
 通话 AI 首版：`frontend/denoise.ts` 复用 48 kHz AudioWorklet 与单线程 WASM Worker，输出一条音轨供 SFU 和 P2P 共用。设置默认关闭，手机、音乐模式和双声道绕过。失败停止发布并提示静音，不回落到原始麦克风。Go 部署要随前端打包 `prepare.sh` 产出的模型和运行库，以及 `lab/audio.js`、`lab/engine.js`。下一步验证测试服资源与真实麦克风、长时负载和听感。
 
 频道音质：Go 端 cmd/quietzone/audio.go、SQLite channel_audio、管理员 POST /api/audio，前端 AudioProfile.vue、profile.ts、Tree.vue 和 direct.ts。修改生效时保留静音重连。音乐模式后续应默认绕过 AI 降噪；FEC 与带宽自适应仍由 WebRTC 协商，未实现独立开关。
