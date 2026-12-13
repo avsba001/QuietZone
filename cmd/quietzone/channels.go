@@ -160,6 +160,9 @@ func (a *app) placeChannel(action string, id int, name string, anchor int) error
 		return fail
 	}
 	a.channels = list
+	if action == "delete" {
+		delete(a.chat, id)
+	}
 	if action == "create" {
 		a.nextID++
 	}
