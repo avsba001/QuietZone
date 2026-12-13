@@ -40,6 +40,8 @@ func TestChannelWorkflow(t *testing.T) {
 		return result.Token
 	}
 	guest, admin := join(""), join(a.admin)
+	call("audio", guest, `{"channel":1,"audio":{"kbps":64}}`, 403)
+	call("audio", admin, `{"channel":1,"audio":{"kbps":64}}`, 200)
 	old, _ := a.binding(guest)
 	owner, _ := a.binding(admin)
 	if !a.canPair(old, owner) || a.canPair(old, old) {

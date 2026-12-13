@@ -30,6 +30,30 @@ func TestTreeRestart(t *testing.T) {
 	if err := a.editChannel("create", 2, "Extra"); err != nil {
 		t.Fatal(err)
 	}
+	p := audioProfile{Level: 9, Kbps: 128, Stereo: true, Music: true}
+	if err := a.setAudio(2, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if c := a.channels[len(a.channels)-1]; !c.Inherit || c.Audio != p {
+		t.Fatal("child not inherited")
+	}
+	if err := a.setAudio(child, audioProfile{Kbps: 75}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.setAudio(2, defaultAudio, false); err != nil {
+		t.Fatal(err)
+	}
+	if c := a.channels[len(a.channels)-1]; c.Inherit || c.Audio.Kbps != 75 {
+		t.Fatal("override lost")
+	}
+	if err := a.setAudio(1, p, true); err == nil {
+		t.Fatal("root inherited")
+	}
+	for _, bad := range []audioProfile{{Kbps: 5}, {Kbps: 321}, {Level: 6, Kbps: 96}, {Level: 11, Kbps: 48}} {
+		if a.setAudio(child, bad, false) == nil {
+			t.Fatal("invalid profile accepted")
+		}
+	}
 	if a.editChannel("create", 2, " extra ") == nil {
 		t.Fatal("duplicate")
 	}

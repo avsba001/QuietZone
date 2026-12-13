@@ -30,6 +30,9 @@ func (a *app) loadTree() error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if err := a.loadAudio(); err != nil {
+		return err
+	}
 	return a.db.QueryRow(`SELECT seq+1 FROM sqlite_sequence WHERE name='channel_order'`).Scan(&a.nextID)
 }
 
@@ -97,7 +100,7 @@ func (a *app) placeChannel(action string, id int, name string, anchor int) error
 		}
 		list = slices.Insert(list, pos, item)
 	case "create":
-		list = append(list, channel{ID: a.nextID, Parent: id, Name: name})
+		list = append(list, channel{ID: a.nextID, Parent: id, Name: name, Audio: defaultAudio, Inherit: id != 0})
 	case "rename":
 		list[idx].Name = name
 	case "delete":
@@ -137,6 +140,9 @@ func (a *app) placeChannel(action string, id int, name string, anchor int) error
 		return fail
 	}
 	defer tx.Rollback()
+	if err := saveAudio(tx, list); err != nil {
+		return fail
+	}
 	if action == "delete" {
 		if _, err = tx.Exec(`DELETE FROM channel_order WHERE id=?`, id); err != nil {
 			return fail
