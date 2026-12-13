@@ -268,11 +268,34 @@ onUnmounted(()=>{window.removeEventListener('pagehide',hangup);hangup()})
 const menu=ref<{x:number;y:number}|null>(null)
 const focusChannel=computed(()=>node.value??current.value)
 const drag=ref(0), anchor=ref(-1), zone=ref('')
+const draggedMember=ref('')
 let expandTimer:number|undefined
 function select(id:number){closeTools();editing.value=id;menu.value=null}
 function popup(e:MouseEvent){menu.value={x:Math.max(4,Math.min(e.clientX,innerWidth-210)),y:Math.max(4,Math.min(e.clientY,innerHeight-325))}}
-function resetDrag(){drag.value=0;anchor.value=-1;zone.value='';clearTimeout(expandTimer)}
+function resetDrag(){drag.value=0;draggedMember.value='';anchor.value=-1;zone.value='';clearTimeout(expandTimer)}
+function canDragMember(m:Member){return !!me.value?.admin&&me.value.id!==m.id}
+function startMemberDrag(e:DragEvent,m:Member){
+ if(!canDragMember(m)||!e.dataTransfer){e.preventDefault();return}
+ resetDrag();dismiss();draggedMember.value=m.id
+ e.dataTransfer.effectAllowed='move'
+ e.dataTransfer.setData('text/plain',m.name)
+}
+function memberForDrop(id:number){
+ const m=snapshot.value.members.find(m=>m.id===draggedMember.value)
+ return id&&m&&canDragMember(m)&&m.channel!==id?m:undefined
+}
+function depart(e:DragEvent,id:number){
+ if(draggedMember.value&&anchor.value===id&&!(e.relatedTarget instanceof Node&&(e.currentTarget as HTMLElement).contains(e.relatedTarget))){anchor.value=-1;zone.value=''}
+}
 function over(e:DragEvent,id:number){
+ if(draggedMember.value){
+  if(memberForDrop(id)&&!busy.value){
+   e.preventDefault()
+   if(e.dataTransfer)e.dataTransfer.dropEffect='move'
+   anchor.value=id;zone.value='inside'
+  }else{anchor.value=-1;zone.value=''}
+  return
+ }
  if(!drag.value||drag.value===id)return
  e.preventDefault()
  const box=(e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -292,7 +315,14 @@ async function place(action:string,id:number,to:number){
   select(id)
  }catch(e){editError.value=e instanceof Error?e.message:'移动失败'}
 }
-function drop(e:DragEvent,id:number){over(e,id);if(drag.value!==id&&anchor.value===id)void place(zone.value,drag.value,id);else resetDrag()}
+function drop(e:DragEvent,id:number){
+ if(draggedMember.value){
+  const m=memberForDrop(id)
+  resetDrag()
+  if(m&&!busy.value){pick(m);destination.value=id;void move()}
+  return
+ }
+ over(e,id);if(drag.value!==id&&anchor.value===id)void place(zone.value,drag.value,id);else resetDrag()}
 function pick(m:Member){closeTools();selected.value=m.id;destination.value=m.channel;menu.value=null}
 async function toggleMic(){
   const r=room
@@ -346,11 +376,11 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <aside @scroll="dismiss">
  <div class="section-heading"><h2>频道</h2><span class="tag">{{snapshot.members.length}} / {{snapshot.maxUsers??'…'}}</span><button v-if="me?.admin" @click="edit('create',0)"><Plus/>新增频道</button></div>
  <div v-for="{channel:c,level,children} in rows" :key="c.id" class="branch" :style="{paddingLeft:Math.min(level*16,96)+'px'}">
- <div class="line" :class="[anchor===c.id?zone:'',{chosen:!target&&focusChannel?.id===c.id}]" @dragover="over($event,c.id)" @drop.prevent="drop($event,c.id)" @contextmenu.prevent="select(c.id);popup($event)">
+ <div class="line" :class="[anchor===c.id?zone:'',{chosen:!target&&focusChannel?.id===c.id}]" @dragover="over($event,c.id)" @dragleave="depart($event,c.id)" @drop.prevent="drop($event,c.id)" @contextmenu.prevent="select(c.id);popup($event)">
  <button v-if="children" class="disclose" :aria-expanded="!collapsed.has(c.id)" :aria-label="'展开或折叠 '+c.name" @click="collapsed.has(c.id)?collapsed.delete(c.id):collapsed.add(c.id)"><ChevronRight v-if="collapsed.has(c.id)"/><ChevronDown v-else/></button><span v-else class="space"></span>
  <button class="tree-name" :draggable="!!me?.admin" @dragstart="drag=c.id;$event.dataTransfer?.setData('text/plain',String(c.id))" @dragend="resetDrag" @click="select(c.id)" @dblclick="change(c.id)" @keydown.enter.prevent="change(c.id)"><Headphones/>{{c.name}}</button>
  <button v-if="me?.admin" :title="'管理 '+c.name" @click="select(c.id)"><Settings2/></button></div>
- <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><UserRound/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
+ <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><UserRound/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
  </div>
  <div v-if="drag" class="rootzone" :class="{inside:anchor===0}" @dragover="over($event,0)" @drop.prevent="drop($event,0)">移到顶级</div>
  </aside>
@@ -380,5 +410,5 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
 .preferences::backdrop{background:#0008}.preferences fieldset{border:1px solid var(--line);border-radius:10px;margin:14px 0;padding:14px;min-width:0}
 .preferences label{display:flex;align-items:center;gap:8px;margin:8px 0}.preferences select,.preferences input[type=range]{margin-left:auto;width:60%;min-width:0;accent-color:var(--accent)}
 .preferences legend{color:var(--accent);font-weight:600}.preferences small{color:var(--muted)}
-.desk{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}.desk .top{height:54px}.desk button{display:inline-flex;gap:7px;align-items:center;min-height:34px;overflow-wrap:anywhere}.desk svg{width:16px;height:16px;flex:none}.desk .panes{display:grid;grid-template-columns:clamp(260px,25%,370px) minmax(0,1fr);min-height:0}.desk aside,.desk .details{overflow:auto;padding:14px;overflow-wrap:anywhere}.desk aside{background:var(--panel);border-right:1px solid var(--line)}.desk .details{padding:26px}.desk h1,.desk h2{margin:10px 0}.desk .line,.desk footer,.desk .tools{display:flex;align-items:center}.desk .tools{flex-wrap:wrap;gap:6px;margin:14px 0}.desk .line button,.desk .tree-member,.desk .popup button{background:transparent;border:0;text-align:left;padding:6px}.desk .line button:hover,.desk .popup button:hover,.desk .tree-member:hover,.desk .chosen{background:var(--selection);color:var(--accent)}.desk .space,.desk .disclose{flex:0 0 28px}.desk .tree-name{flex:1;min-width:0}.desk .tree-member{margin-left:30px;width:calc(100% - 30px)}.desk .before{box-shadow:inset 0 2px var(--accent)}.desk .after{box-shadow:inset 0 -2px var(--accent)}.desk .inside{outline:2px solid var(--accent)}.rootzone{position:sticky;bottom:0;background:var(--panel);border:1px dashed var(--muted);padding:12px;text-align:center}.desk footer{padding:10px 16px;background:var(--panel);border-top:1px solid var(--line);gap:8px;flex-wrap:wrap}.desk footer>div{margin-right:auto;overflow-wrap:anywhere}.desk .popup{position:fixed;z-index:10;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px;width:195px;max-height:90dvh;overflow:auto;box-shadow:0 6px 25px #0005}.desk .popup button{display:flex;width:100%}.desk select{max-width:100%;height:36px}.desk [role=alert]{color:var(--danger)}@media(max-width:650px){.desk .panes{grid-template-columns:100%;grid-template-rows:45% 55%}.desk .details{padding:12px}.desk .top{padding:0 10px}.desk form{grid-template-columns:1fr}.desk footer{padding:6px}}
+.desk{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}.desk .top{height:54px}.desk button{display:inline-flex;gap:7px;align-items:center;min-height:34px;overflow-wrap:anywhere}.desk svg{width:16px;height:16px;flex:none}.desk .panes{display:grid;grid-template-columns:clamp(260px,25%,370px) minmax(0,1fr);min-height:0}.desk aside,.desk .details{overflow:auto;padding:14px;overflow-wrap:anywhere}.desk aside{background:var(--panel);border-right:1px solid var(--line)}.desk .details{padding:26px}.desk h1,.desk h2{margin:10px 0}.desk .line,.desk footer,.desk .tools{display:flex;align-items:center}.desk .tools{flex-wrap:wrap;gap:6px;margin:14px 0}.desk .line button,.desk .tree-member,.desk .popup button{background:transparent;border:0;text-align:left;padding:6px}.desk .line button:hover,.desk .popup button:hover,.desk .tree-member:hover,.desk .chosen{background:var(--selection);color:var(--accent)}.desk .space,.desk .disclose{flex:0 0 28px}.desk .tree-name{flex:1;min-width:0}.desk .tree-member{margin-left:46px;width:calc(100% - 46px)}.desk .tree-member[draggable=true]{cursor:grab}.desk .before{box-shadow:inset 0 2px var(--accent)}.desk .after{box-shadow:inset 0 -2px var(--accent)}.desk .inside{outline:2px solid var(--accent)}.rootzone{position:sticky;bottom:0;background:var(--panel);border:1px dashed var(--muted);padding:12px;text-align:center}.desk footer{padding:10px 16px;background:var(--panel);border-top:1px solid var(--line);gap:8px;flex-wrap:wrap}.desk footer>div{margin-right:auto;overflow-wrap:anywhere}.desk .popup{position:fixed;z-index:10;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px;width:195px;max-height:90dvh;overflow:auto;box-shadow:0 6px 25px #0005}.desk .popup button{display:flex;width:100%}.desk select{max-width:100%;height:36px}.desk [role=alert]{color:var(--danger)}@media(max-width:650px){.desk .panes{grid-template-columns:100%;grid-template-rows:45% 55%}.desk .details{padding:12px}.desk .top{padding:0 10px}.desk form{grid-template-columns:1fr}.desk footer{padding:6px}}
 </style>
