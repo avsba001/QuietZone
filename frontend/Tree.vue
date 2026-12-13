@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
+import { Room, RoomEvent, Track } from 'livekit-client'
+import { Mic, PhoneOff } from 'lucide-vue-next'
 import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines } from 'lucide-vue-next'
 type Channel = { id: number; parent: number; name: string }
 type Member = { id: string; channel: number; name: string; admin: boolean }
-type Snapshot = { channels: Channel[]; members: Member[]; self: string }
+type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean }
 const snapshot = ref<Snapshot>({ channels: [], members: [], self: '' })
 const collapsed = ref(new Set<number>())
 const me = computed(() => snapshot.value.members.find(m => m.id === snapshot.value.self))
@@ -51,41 +54,185 @@ function join() {
 function change(channel: number) { if (me.value && me.value.channel !== channel) return run(async () => { snapshot.value = await request<Snapshot>('switch', { channel }) }) }
 function move() { return run(async () => { if (target.value && destination.value) snapshot.value = await request<Snapshot>('move', { member: selected.value, channel: destination.value }) }) }
 function leave() { return run(async () => { await request('leave', {}); token = ''; selected.value = ''; await refresh() }) }
+const editing=ref(0), editError=ref('')
+function closeTools(){
+  editing.value=0
+  selected.value=''
+  editError.value=''
+}
+function selectMember(m:Member){
+  closeTools()
+  if(!me.value?.admin || m.id===me.value.id)return
+  selected.value=m.id
+  destination.value=m.channel
+}
+watch(()=>me.value?.id,closeTools)
+const node=computed(()=>snapshot.value.channels.find(c=>c.id===editing.value))
+const siblings=computed(()=>snapshot.value.channels.filter(c=>c.parent===node.value?.parent))
+async function edit(action:string,id:number){
+  if(busy.value)return
+  let name=''
+  if(action==='create'||action==='rename'){
+    const value=window.prompt(action==='rename'?'重命名频道':id?'新增子频道':'新增顶级频道',action==='rename'?node.value?.name:'')
+    if(value===null)return
+    name=value.trim()
+  }
+  if(action==='delete'&&!window.confirm(`确认删除频道「${node.value?.name}」？`))return
+  editError.value=''
+  busy.value=true
+  try{snapshot.value=await request<Snapshot>('channel',{action,channel:id,name});collapsed.value.delete(id)}
+  catch(e){editError.value=e instanceof Error?e.message:'保存失败'}
+  finally{busy.value=false}
+}
 async function poll() { if (busy.value) return; await run(refresh) }
 onMounted(() => { void poll(); timer = window.setInterval(poll, 1500) })
 onUnmounted(() => window.clearInterval(timer))
+let room: Room | undefined
+const audioState = ref('未连接语音'), active = ref(false)
+const players = new Set<HTMLMediaElement>()
+const muted=ref(false)
+let closing=Promise.resolve()
+let changingMic=false
+function hangup() {
+  const previous = room
+  room = undefined
+  active.value = false
+  audioState.value = '未连接语音'
+  for (const player of players) { player.pause(); player.srcObject = null; player.remove() }
+  players.clear()
+  if (previous) {
+    for(const pub of previous.localParticipant.audioTrackPublications.values()) pub.track?.stop()
+    const pending = previous.disconnect()
+    closing=Promise.all([closing,pending]).then(()=>{}).catch(()=>{audioState.value='断开旧语音失败'})
+  }
+}
+async function connectAudio() {
+  const channel = me.value?.channel
+  if (!channel || room) return
+  const next = room = new Room()
+  active.value = true
+  audioState.value = '正在连接语音'
+  const attached = new Map<object,HTMLMediaElement>()
+  next.on(RoomEvent.TrackSubscribed, track => {
+    if (room !== next || track.kind !== Track.Kind.Audio) return
+    if(attached.has(track))return
+    const player = track.attach()
+    player.dataset.qzVoice='true'
+    attached.set(track,player)
+    players.add(player)
+    document.body.append(player)
+    player.play().catch(() => { if(room===next) audioState.value='浏览器阻止播放' })
+  })
+  next.on(RoomEvent.TrackUnsubscribed, track => {
+    const player=attached.get(track)
+    attached.delete(track)
+    if(player && room===next && players.delete(player)){
+      track.detach(player)
+      player.pause(); player.srcObject=null; player.remove()
+    }
+  })
+  next.on(RoomEvent.Disconnected, () => { if(room===next) hangup() })
+  try {
+    await closing
+    if(room!==next || audioState.value==='断开旧语音失败') { if(room===next)hangup(); return }
+    const grant = await request<{url:string;token:string}>('voice',{channel})
+    if(room!==next) return
+    await next.connect(grant.url,grant.token)
+    if(room!==next) { await next.disconnect(); return }
+    if(!muted.value) await next.localParticipant.setMicrophoneEnabled(true,{}, {audioPreset:{maxBitrate:48000},dtx:true})
+    if(room!==next) { await next.disconnect(); return }
+    audioState.value='已连接语音'
+  } catch {
+    if(room===next) { hangup(); audioState.value='语音连接失败，请检查服务与麦克风权限' }
+  }
+}
+watch(() => me.value?.channel, (channel) => {
+  const follow=active.value && channel && snapshot.value.voice
+  hangup()
+  if (!channel) muted.value=false
+  if (follow) void connectAudio()
+}, {flush:'sync'})
+onUnmounted(hangup)
+const menu=ref<{x:number;y:number}|null>(null)
+const focusChannel=computed(()=>node.value??current.value)
+const drag=ref(0), anchor=ref(-1), zone=ref('')
+let expandTimer:number|undefined
+function select(id:number){closeTools();editing.value=id;menu.value=null}
+function popup(e:MouseEvent){menu.value={x:Math.max(4,Math.min(e.clientX,innerWidth-210)),y:Math.max(4,Math.min(e.clientY,innerHeight-325))}}
+function resetDrag(){drag.value=0;anchor.value=-1;zone.value='';clearTimeout(expandTimer)}
+function over(e:DragEvent,id:number){
+ if(!drag.value||drag.value===id)return
+ e.preventDefault()
+ const box=(e.currentTarget as HTMLElement).getBoundingClientRect()
+ const y=(e.clientY-box.top)/box.height
+ const mode=!id?'root':y<.25?'before':y>.75?'after':'inside'
+ if(anchor.value===id&&mode===zone.value)return
+ clearTimeout(expandTimer);anchor.value=id;zone.value=mode
+ if(mode==='inside')expandTimer=window.setTimeout(()=>collapsed.value.delete(id),600)
+}
+async function place(action:string,id:number,to:number){
+ resetDrag();menu.value=null
+ if(!me.value?.admin||!id||!action)return
+ try{
+  snapshot.value=await request<Snapshot>('channel',{action,channel:id,anchor:to})
+  const parent=snapshot.value.channels.find(c=>c.id===id)?.parent
+  if(parent)collapsed.value.delete(parent)
+  select(id)
+ }catch(e){editError.value=e instanceof Error?e.message:'移动失败'}
+}
+function drop(e:DragEvent,id:number){over(e,id);if(drag.value!==id&&anchor.value===id)void place(zone.value,drag.value,id);else resetDrag()}
+function pick(m:Member){closeTools();selected.value=m.id;destination.value=m.channel;menu.value=null}
+async function toggleMic(){
+  const r=room
+  if(!r||changingMic)return
+  changingMic=true
+  const enable=muted.value
+  if(!enable) muted.value=true
+  try{
+    await r.localParticipant.setMicrophoneEnabled(enable,{}, {audioPreset:{maxBitrate:48000},dtx:true})
+    if(room===r)muted.value=!enable
+    else await r.disconnect()
+  }catch{if(room===r){hangup();editError.value='麦克风切换失败，已断开语音'}}
+  finally{changingMic=false}
+}
+function moveHere(id:string){if(me.value&&target.value?.id===id){destination.value=me.value.channel;void move()}}
+function dismiss(){menu.value=null}
+function escape(e:KeyboardEvent){if(e.key==='Escape')dismiss()}
+onMounted(()=>{window.addEventListener('click',dismiss);window.addEventListener('keydown',escape)})
+onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.removeEventListener('keydown',escape)})
 </script>
-
 <template>
-  <div class="workspace tree-work" :data-theme="undefined">
-    <header class="top"><div class="brand"><span class="mark"><AudioLines :size="21" /></span>QuietZone</div><span class="tag">Go 本机预览 · 未连接语音</span></header>
-    <div class="layout">
-      <aside class="sidebar" aria-label="频道树">
-        <div class="section-heading"><h2>频道</h2><span class="tag">{{ snapshot.members.length }} / 10</span></div>
-        <div v-for="{ channel, level, children } in rows" :key="channel.id" class="branch" :style="{paddingInlineStart: `${12 * level}px`}">
-          <div class="tree-line" :class="{ current: channel.id === me?.channel }">
-            <button v-if="children" class="disclose" type="button" :aria-expanded="!collapsed.has(channel.id)" :aria-label="(collapsed.has(channel.id) ? '展开' : '收起') + channel.name" @click="collapsed.has(channel.id) ? collapsed.delete(channel.id) : collapsed.add(channel.id)"><ChevronRight v-if="collapsed.has(channel.id)" :size="16"/><ChevronDown v-else :size="16"/></button>
-            <span v-else class="disclose-spacer"></span>
-            <button class="tree-name" type="button" :aria-current="channel.id === me?.channel ? 'location' : undefined" @dblclick="change(channel.id)" @keydown.enter.prevent="change(channel.id)"><Headphones :size="15"/>{{ channel.name }}</button>
-          </div>
-          <button v-for="member in snapshot.members.filter(m => m.channel === channel.id)" :key="member.id" class="tree-member" :class="{ current: member.id === selected }" :aria-pressed="member.id === selected" type="button" @click="selected=member.id;destination=member.channel"><UserRound :size="14"/>{{ member.name }}<small v-if="member.id === me?.id">你</small></button>
-        </div>
-      </aside>
-      <section class="room">
-        <h1>{{ current?.name ?? '连接服务器' }}</h1>
-        <form v-if="!me" @submit.prevent="join">
-          <label>昵称<input v-model="nickname" maxlength="24" autocomplete="nickname"></label>
-          <label>管理员口令（访客留空）<input v-model="password" type="password" autocomplete="off"></label>
-          <button class="primary" :disabled="busy">加入</button>
-        </form>
-        <div v-else class="section-heading"><p>{{ me.name }} · {{ me.admin ? '管理员' : '访客' }}</p><button type="button" @click="leave">退出</button></div>
-        <form v-if="me?.admin && target" @submit.prevent="move"><p>移动 {{ target.name }}</p><label>目标频道<select v-model="destination"><option v-for="channel in snapshot.channels" :key="channel.id" :value="channel.id">{{ snapshot.channels.find(c=>c.id===channel.parent)?.name ? snapshot.channels.find(c=>c.id===channel.parent)?.name + ' / ' : '' }}{{ channel.name }}</option></select></label><button class="primary" :disabled="busy || destination === target.channel">移动</button></form>
-        <p role="status">{{ status }}</p>
-      </section>
-    </div>
-  </div>
-</template>
-
+<div class="workspace desk">
+ <header class="top"><div class="brand"><span class="mark"><AudioLines :size="21"/></span>QuietZone</div><span>{{me?.name || '未加入'}} {{me?.admin?' · 管理员':''}}</span></header>
+ <div class="panes">
+ <aside @scroll="dismiss">
+ <div class="section-heading"><h2>频道</h2><span class="tag">{{snapshot.members.length}} / {{snapshot.maxUsers??'…'}}</span><button v-if="me?.admin" @click="edit('create',0)"><Plus/>新增频道</button></div>
+ <div v-for="{channel:c,level,children} in rows" :key="c.id" class="branch" :style="{paddingLeft:Math.min(level*16,96)+'px'}">
+ <div class="line" :class="[anchor===c.id?zone:'',{chosen:!target&&focusChannel?.id===c.id}]" @dragover="over($event,c.id)" @drop.prevent="drop($event,c.id)" @contextmenu.prevent="select(c.id);popup($event)">
+ <button v-if="children" class="disclose" :aria-expanded="!collapsed.has(c.id)" :aria-label="'展开或折叠 '+c.name" @click="collapsed.has(c.id)?collapsed.delete(c.id):collapsed.add(c.id)"><ChevronRight v-if="collapsed.has(c.id)"/><ChevronDown v-else/></button><span v-else class="space"></span>
+ <button class="tree-name" :draggable="!!me?.admin" @dragstart="drag=c.id;$event.dataTransfer?.setData('text/plain',String(c.id))" @dragend="resetDrag" @click="select(c.id)" @dblclick="change(c.id)" @keydown.enter.prevent="change(c.id)"><Headphones/>{{c.name}}</button>
+ <button v-if="me?.admin" :title="'管理 '+c.name" @click="select(c.id)"><Settings2/></button></div>
+ <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><UserRound/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
+ </div>
+ <div v-if="drag" class="rootzone" :class="{inside:anchor===0}" @dragover="over($event,0)" @drop.prevent="drop($event,0)">移到顶级</div>
+ </aside>
+ <section class="details" @scroll="dismiss">
+ <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24"></label><label>管理员口令（访客留空）<input type="password" v-model="password"></label><button class="primary">加入</button></form></template>
+ <template v-else-if="target"><span class="label">成员详情</span><h1>{{target.name}}</h1><p>{{target.admin?'管理员':'访客'}} · {{snapshot.channels.find(c=>c.id===target?.channel)?.name}}</p>
+ <form v-if="me.admin&&target.id!==me.id" @submit.prevent="move"><label>目标频道<select v-model="destination"><option v-for="r in rows" :key="r.channel.id" :value="r.channel.id">{{r.channel.name}}</option></select></label><button :disabled="destination===target.channel">移动</button></form></template>
+ <template v-else-if="focusChannel"><span class="label">频道详情 · {{snapshot.channels.find(c=>c.id===focusChannel?.parent)?.name??'顶级'}}</span><h1>{{focusChannel.name}}</h1>
+ <button v-if="focusChannel.id!==me.channel" class="primary" @click="change(focusChannel.id)"><Headphones/>进入频道</button>
+ <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
+ <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><UserRound/>{{m.name}}</button></template>
+ <p role="alert">{{editError||status}}</p>
+ </section></div>
+ <footer><div><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{snapshot.voice?audioState:'语音服务未启用'}}</div></div>
+ <button v-if="active" :disabled="audioState!=='已连接语音'" @click="toggleMic"><Mic/>{{muted?'取消静音':'静音'}}</button>
+ <button :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
+ <div v-if="menu" class="popup" :style="{left:menu.x+'px',top:menu.y+'px'}">
+ <template v-if="target"><button @click="change(target.channel)"><Headphones/>进入所在频道</button><button v-if="me?.admin&&target.id!==me.id" @click="moveHere(target.id)">移到我的频道</button></template>
+ <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
+</div></template>
 <style>
-.tree-work .layout{grid-template-columns:minmax(220px,290px) minmax(0,1fr)}.tree-work .sidebar{display:block}.tree-work .sidebar h2{margin:0 0 8px}.tree-line{display:flex;align-items:center;min-height:34px}.tree-line button,.tree-member{min-height:32px;border:0;background:transparent;padding:4px;display:flex;align-items:center;gap:7px;overflow-wrap:anywhere}.tree-line button:hover,.tree-member:hover,.tree-work .current{background:var(--selection);color:var(--accent)}.tree-name{text-align:left;flex:1}.disclose,.disclose-spacer{flex:0 0 25px;justify-content:center}.tree-work .tree-member{margin-inline-start:24px;width:calc(100% - 24px);text-align:left}.tree-member small{color:var(--muted)}.tree-work select{font:inherit;background:var(--panel);color:var(--fg);border:1px solid var(--line);min-height:40px}.tree-work .room>.section-heading{margin-top:12px}@media(max-width:670px){.tree-work .layout{grid-template-columns:minmax(0,1fr)}.tree-work .room{grid-row:1;padding-bottom:16px}}
+.desk{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}.desk .top{height:54px}.desk button{display:inline-flex;gap:7px;align-items:center;min-height:34px;overflow-wrap:anywhere}.desk svg{width:16px;height:16px;flex:none}.desk .panes{display:grid;grid-template-columns:clamp(260px,25%,370px) minmax(0,1fr);min-height:0}.desk aside,.desk .details{overflow:auto;padding:14px;overflow-wrap:anywhere}.desk aside{background:var(--panel);border-right:1px solid var(--line)}.desk .details{padding:26px}.desk h1,.desk h2{margin:10px 0}.desk .line,.desk footer,.desk .tools{display:flex;align-items:center}.desk .tools{flex-wrap:wrap;gap:6px;margin:14px 0}.desk .line button,.desk .tree-member,.desk .popup button{background:transparent;border:0;text-align:left;padding:6px}.desk .line button:hover,.desk .popup button:hover,.desk .tree-member:hover,.desk .chosen{background:var(--selection);color:var(--accent)}.desk .space,.desk .disclose{flex:0 0 28px}.desk .tree-name{flex:1;min-width:0}.desk .tree-member{margin-left:30px;width:calc(100% - 30px)}.desk .before{box-shadow:inset 0 2px var(--accent)}.desk .after{box-shadow:inset 0 -2px var(--accent)}.desk .inside{outline:2px solid var(--accent)}.rootzone{position:sticky;bottom:0;background:var(--panel);border:1px dashed var(--muted);padding:12px;text-align:center}.desk footer{padding:10px 16px;background:var(--panel);border-top:1px solid var(--line);gap:8px;flex-wrap:wrap}.desk footer>div{margin-right:auto;overflow-wrap:anywhere}.desk .popup{position:fixed;z-index:10;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px;width:195px;max-height:90dvh;overflow:auto;box-shadow:0 6px 25px #0005}.desk .popup button{display:flex;width:100%}.desk select{max-width:100%;height:36px}.desk [role=alert]{color:var(--danger)}@media(max-width:650px){.desk .panes{grid-template-columns:100%;grid-template-rows:45% 55%}.desk .details{padding:12px}.desk .top{padding:0 10px}.desk form{grid-template-columns:1fr}.desk footer{padding:6px}}
 </style>
