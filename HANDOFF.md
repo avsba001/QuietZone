@@ -1,5 +1,9 @@
 # QuietZone 开发交接
 
+## 最新状态（覆盖下方早期预览说明）
+
+Go 频道树已接可选 LiveKit SFU；`-max-users` 默认 10。配置 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY 和 LIVEKIT_API_SECRET 后启用。客户端轮询发现换房后停止旧音轨、保留静音并按需重连。尚未实现服务端强制撤销旧连接及 Go P2P 信令，勿视为安全隔离。后续优先测试客户端不配合断开时的服务端清退。测试服务器与 05a 独立，不要提交真实配置。
+
 ## Go 频道树
 
 正式技术栈已起步：cmd/quietzone 提供 Go + SQLite 频道树，frontend/Tree.vue 是独立本机界面。它不替换 05a，也不提供语音。下一步按频道隔离 LiveKit 与 P2P，并验证切换和管理员移动后的旧音轨清理。

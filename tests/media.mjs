@@ -1,0 +1,86 @@
+import { chromium, expect } from '@playwright/test'
+import { spawn, execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const secret = randomUUID(), admin = randomUUID()
+const env = { ...process.env, QUIETZONE_ADMIN: admin, LIVEKIT_API_KEY: 'testkey',
+  LIVEKIT_API_SECRET: secret, QUIETZONE_LIVEKIT_URL: 'ws://127.0.0.1:19880' }
+const exe = join(tmpdir(), `qz-${randomUUID()}${process.platform==='win32'?'.exe':''}`)
+execFileSync('go',['build','-o',exe,'./cmd/quietzone'])
+const children=[]
+let browser
+async function start(bin,args,port,vars) {
+  const proc=spawn(bin,args,{env:vars,stdio:'inherit'})
+  children.push(proc)
+  await expect.poll(async()=>fetch(`http://127.0.0.1:${port}/`).then(r=>r.status).catch(()=>0),{timeout:10000}).toBe(200)
+  expect(proc.exitCode).toBeNull()
+}
+const button=(p,name)=>p.getByRole('button',{name,exact:true})
+const connected=p=>expect(p.locator('footer')).toContainText('已连接语音',{timeout:15000})
+const captures=p=>p.evaluate(()=>window.captures)
+const packets=p=>p.evaluate(async()=>{
+  let n=0
+  for(const pc of window.connections)if(pc.connectionState==='connected'){
+    for(const v of (await pc.getStats()).values())if(v.type==='inbound-rtp'&&v.kind==='audio')n+=v.packetsReceived
+  }
+  return n
+})
+async function audible(p){
+  await expect(p.locator('audio[data-qz-voice]')).toHaveCount(1,{timeout:12000})
+  const before=await packets(p)
+  await expect.poll(()=>packets(p),{timeout:10000}).toBeGreaterThan(before+10)
+  console.log('Inbound audio RTP delta:',await packets(p)-before)
+}
+try {
+  await start(process.env.LIVEKIT_BIN||'livekit-server',[],19880,{...process.env,LIVEKIT_CONFIG:JSON.stringify({port:19880,bind_addresses:['127.0.0.1'],rtc:{node_ip:'127.0.0.1',tcp_port:19881,udp_port:19882,enable_loopback_candidate:true},keys:{testkey:secret},logging:{level:'error'}})})
+  await start(exe,['-listen','127.0.0.1:19445','-db',':memory:'],19445,env)
+  browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required']})
+  const owner=await browser.newPage(), guest=await browser.newPage()
+  for(const p of [owner,guest]){
+    p.setDefaultTimeout(7000)
+    await p.addInitScript(()=>{
+      window.connections=[]; window.captures=0
+      const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia=(opts)=>{if(opts.audio)window.captures++;return gum(opts)}
+      window.RTCPeerConnection=class extends RTCPeerConnection{constructor(...args){super(...args);window.connections.push(this)}}
+    })
+    await p.goto('http://127.0.0.1:19445/')
+    await p.getByLabel('昵称').fill(p===owner?'Owner':'Guest')
+    if(p===owner)await p.locator('input[type=password]').fill(admin)
+    await button(p,'加入').click()
+    await button(p,'连接语音').click()
+    await connected(p)
+  }
+  await Promise.all([audible(owner),audible(guest)])
+  await button(guest,'静音').click()
+  await expect(button(guest,'取消静音')).toBeVisible()
+  const count=await captures(guest)
+  await guest.locator('.tree-name').filter({hasText:'讨论室'}).dblclick()
+  await expect(guest.locator('footer strong')).toHaveText('讨论室')
+  await connected(guest)
+  for(const p of [owner,guest])await expect(p.locator('audio[data-qz-voice]')).toHaveCount(0)
+  const baseline=await Promise.all([packets(owner),packets(guest)])
+  await guest.waitForTimeout(2000)
+  const delta=await Promise.all([packets(owner),packets(guest)])
+  console.log('Separated RTP deltas:',delta.map((n,i)=>n-baseline[i]))
+  expect(delta).toEqual(baseline)
+  await owner.locator('.tree-member').filter({hasText:'Guest'}).click({button:'right'})
+  await button(owner,'移到我的频道').click()
+  await expect(guest.locator('footer strong')).toHaveText('大厅')
+  await connected(guest)
+  await audible(guest)
+  expect(await captures(guest)).toBe(count)
+  await expect(owner.locator('audio[data-qz-voice]')).toHaveCount(0)
+  await button(guest,'取消静音').click()
+  await audible(owner)
+  await button(guest,'断开语音').click()
+  await guest.locator('.tree-name').filter({hasText:'讨论室'}).dblclick()
+  await expect(guest.locator('footer strong')).toHaveText('讨论室')
+  await expect(guest.locator('footer')).toContainText('未连接语音')
+  console.log('Media workflow passed')
+} finally {
+  for(const proc of children.reverse())proc.kill()
+  await browser?.close()
+}

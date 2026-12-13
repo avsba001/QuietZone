@@ -32,14 +32,19 @@ type member struct {
 }
 
 type session struct {
+	voiceRevision uint64
 	member
 	seen time.Time
 }
 
 type app struct {
+	db     *sql.DB
+	nextID int
+	media  *mediaConfig
 	sync.Mutex
 	channels []channel
 	sessions map[string]*session
+	maxUsers int
 	admin    string
 }
 
@@ -54,7 +59,7 @@ func setup(db *sql.DB, admin string) (*app, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	a := &app{sessions: make(map[string]*session), admin: admin}
+	a := &app{sessions: make(map[string]*session), admin: admin, maxUsers: defaultMaxUsers}
 	for rows.Next() {
 		var c channel
 		if err := rows.Scan(&c.ID, &c.Parent, &c.Name); err != nil {
@@ -62,7 +67,14 @@ func setup(db *sql.DB, admin string) (*app, error) {
 		}
 		a.channels = append(a.channels, c)
 	}
-	return a, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	a.db = db
+	if err := a.loadTree(); err != nil {
+		return nil, err
+	}
+	return a, nil
 }
 
 func randomID() string { var b [24]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
@@ -76,7 +88,9 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
+		Anchor                 int
 		Name, Password, Member string
+		Action                 string
 		Channel                int
 	}
 	if !isRead {
@@ -103,6 +117,30 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		self.seen = now
 	}
 	switch r.URL.Path {
+	case "/api/channel":
+		if self == nil || !self.Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		if err := a.placeChannel(input.Action, input.Channel, input.Name, input.Anchor); err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+	case "/api/voice":
+		if self == nil {
+			http.Error(w, "请先加入", 401)
+			return
+		}
+		if a.media == nil {
+			http.Error(w, "未配置语音服务", 503)
+			return
+		}
+		if input.Channel != self.Channel {
+			http.Error(w, "频道已变化", 409)
+			return
+		}
+		a.media.issue(w, self)
+		return
 	case "/api/join":
 		admin := a.admin != "" && subtle.ConstantTimeCompare([]byte(input.Password), []byte(a.admin)) == 1
 		if input.Password != "" && !admin {
@@ -116,7 +154,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		if len(name) == 0 {
 			name = []rune("访客")
 		}
-		if self == nil && len(a.sessions) >= 10 {
+		if self == nil && len(a.sessions) >= a.maxUsers {
 			http.Error(w, "房间已满", 409)
 			return
 		}
@@ -168,7 +206,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "频道不存在", 404)
 			return
 		}
-		target.Channel = input.Channel
+		if target.Channel != input.Channel {
+			target.Channel = input.Channel
+			target.voiceRevision++
+		}
 	default:
 		http.NotFound(w, r)
 		return
@@ -185,13 +226,21 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		Channels []channel `json:"channels"`
 		Members  []member  `json:"members"`
 		Self     string    `json:"self"`
-	}{a.channels, members, me})
+		MaxUsers int       `json:"maxUsers"`
+		Voice    bool      `json:"voice"`
+	}{a.channels, members, me, a.maxUsers, a.media != nil})
 }
+
+const defaultMaxUsers = 10
 
 func main() {
 	addr := flag.String("listen", "127.0.0.1:8445", "loopback preview address")
 	file := flag.String("db", "private/channels.sqlite", "SQLite path")
+	maxUsers := flag.Int("max-users", defaultMaxUsers, "maximum concurrent users across all channels")
 	flag.Parse()
+	if *maxUsers < 1 {
+		log.Fatal("max-users must be positive")
+	}
 	if !strings.HasPrefix(*addr, "127.0.0.1:") {
 		log.Fatal("channel preview requires loopback")
 	}
@@ -206,6 +255,13 @@ func main() {
 	a, err := setup(db, os.Getenv("QUIETZONE_ADMIN"))
 	if err != nil {
 		log.Fatal(err)
+	}
+	a.maxUsers = *maxUsers
+	if url := os.Getenv("QUIETZONE_LIVEKIT_URL"); url != "" {
+		a.media = &mediaConfig{url, os.Getenv("LIVEKIT_API_KEY"), os.Getenv("LIVEKIT_API_SECRET")}
+		if a.media.key == "" || len(a.media.secret) < 32 || !(strings.HasPrefix(url, "wss://") || strings.HasPrefix(url, "ws://127.0.0.1:")) {
+			log.Fatal("invalid LiveKit configuration")
+		}
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", a.api)

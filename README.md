@@ -1,5 +1,7 @@
 # QuietZone
 
+Go 频道树更新：支持管理员管理和拖拽排序、可选 LiveKit 语音。构建频道树后可运行 `go test ./...`、`npx playwright install chromium --only-shell`、`node tests/channels.mjs`。另将 `LIVEKIT_BIN` 指向 LiveKit 1.9.9 可执行文件并运行 `node tests/media.mjs` 做本机合成音频回归。前述 Go 功能未替换 Docker 版 05a。
+
 [![Container](https://github.com/avsba001/QuietZone/actions/workflows/container.yml/badge.svg)](https://github.com/avsba001/QuietZone/actions/workflows/container.yml)
 
 自托管网页语音实验项目。当前版本提供一个最多 10 人的测试频道、独立的 PC 降噪实验室和 WebRTC 回环诊断。**通话尚未接入 AI 降噪。** 请仅向可信测试人员开放。

@@ -11,6 +11,21 @@ concurrency:
   group: container-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  channels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: go test ./...
+      - run: npm ci
+      - run: QUIETZONE_BUILD_TREE=1 npm run build
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: node tests/channels.mjs
   test:
     runs-on: ubuntu-latest
     steps:
