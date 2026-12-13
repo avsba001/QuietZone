@@ -2,7 +2,7 @@
 
 ## 部署与分支 · 2026-12-13
 
-本轮目标是把已合并的 Go + Vue 频道树切换为 Docker 默认运行入口。05a 的 Node 服务、Room.vue、index.html 和 ws/ 留作历史兼容测试，不再作为发行版入口。旧版本部署记录详见 PROGRESS.md。本轮未登录或升级任何用户服务器。
+Go 服务和 Vue 频道树是唯一应用入口。旧 Node 05a 单房间原型已从主分支清理，可从 Git 历史找回。frontend/room.css 仍由 tree.ts 引用。保留 /lab/ 和 /probe-page。旧版本部署记录详见 PROGRESS.md。
 
 - Dockerfile 的 Node 阶段编译 frontend/tree.ts 和 Tree.vue，Go 阶段交叉编译 cmd/quietzone。最终镜像从 scratch 启动 /quietzone -container，使用文件系统中的前端和 AI 资源。模型由 prepare.sh 在 CI 中构建，手动构建先按 README 准备资源。
 - Linux 双容器服务名继续用 lab、sfu。private/lab.env 的 ADMIN、PIN、STUN、SECRET 兼容旧版。tls/ 保留证书；新 data/ 保存 SQLite。已有独立部署须自行确认数据库路径后停服备份导入，不要盲目替换。外部 LiveKit 配置用 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET 覆盖默认值。

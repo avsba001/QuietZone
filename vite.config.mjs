@@ -9,10 +9,10 @@ export default defineConfig({
     outDir: 'lab',
     emptyOutDir: false,
     lib: {
-      entry: process.env.QUIETZONE_BUILD_TREE ? 'frontend/tree.ts' : 'frontend/main.ts',
+      entry: 'frontend/tree.ts',
       formats: ['es'],
-      fileName: () => process.env.QUIETZONE_BUILD_TREE ? 'tree-ui.mjs' : 'room-ui.mjs',
-      cssFileName: process.env.QUIETZONE_BUILD_TREE ? 'tree-ui' : 'room-ui'
+      fileName: () => 'tree-ui.mjs',
+      cssFileName: 'tree-ui'
     }
   }
 })

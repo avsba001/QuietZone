@@ -1,5 +1,11 @@
 # 验证进度 · 2026-12-13
 
+## 清理旧单房间原型
+
+- 删除旧 Node 服务、单房间前端、旧控制测试及其独占的 ws 副本。LiveKit 仅由 npm 依赖打包，不再额外下载 UMD 脚本。npm run build 直接构建频道树，Docker 和 CI 使用相同入口。
+- 合并资源回归到 tests/check.sh，覆盖 Go 首页、诊断页、降噪实验室、模型来源及缓存。保留共享样式、现行 Go 连接策略测试、部署配置与实际使用的第三方许可。
+- 本地 npm ci、Vue 类型检查与构建、Go 测试、HTTPS 资源回归、RNNoise、SHA256SUMS 和双 Chromium 频道流程通过。未更改用户服务器。下方涉及旧版命令的记录仅作历史参考。
+
 ## Docker 默认入口切换为 Go + Vue
 
 - 代码 34f39bf、95ea166，容器测试修正 ce7f32e。工作流 [49125990886](https://github.com/avsba001/QuietZone/actions/runs/49125990886)。旧版 Node 05a 最后可回退标签 sha-9311a47b98fe9a4194905ff4e2375c0f7cfe27c6，已查 GHCR 标签列表。迁移没有登录用户主机，独立测试服记录仍是先前部署。

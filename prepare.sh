@@ -10,8 +10,6 @@ package(){
  mkdir "$tmp/$1"
  tar xzf "$tmp/$1.tgz" --strip-components=1 -C "$tmp/$1"
 }
-package livekit-client 2.26.3 'KCSbg8+TLPjTMmGRs2orkpnqigpRheJO6l/gBmhjYDfUj6owe2uRi8T9eRUdKpen4uQ5u/Qb+9sZ8ckEvtJ39g=='
-cp "$tmp/livekit-client/dist/livekit-client.umd.js" lab/livekit.js
 package onnxruntime-web 1.31.1 '5GeH+bWQ+HxM10z7erGlsWqryrwMbSvm/1tkIsKTT48g0fI19VXVVC435t4t7VsPdSQeS7NmuZPXrQ73k82URw=='
 cp "$tmp/onnxruntime-web/dist/"{ort.wasm.min.js,ort.webgpu.min.js,ort-wasm-simd-threaded.{mjs,wasm,asyncify.mjs,asyncify.wasm}} lab/
 for name in gtcrn_simple dpdfnet_baseline; do

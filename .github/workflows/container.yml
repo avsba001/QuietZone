@@ -22,9 +22,9 @@ jobs:
         with:
           node-version: 22
       - run: go test ./...
-      - run: bash tests/go-assets.sh
       - run: npm ci
-      - run: QUIETZONE_BUILD_TREE=1 npm run build
+      - run: npm run build
+      - run: bash tests/check.sh
       - run: npx playwright install --with-deps chromium --only-shell
       - run: node tests/channels.mjs
   test:
@@ -34,9 +34,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - run: npm ci
-      - run: npm run build
-      - run: bash tests/check.sh
       - run: |
           python -m venv /tmp/build
           source /tmp/build/bin/activate

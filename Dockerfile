@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json vite.config.mjs ./
 COPY frontend ./frontend
-RUN QUIETZONE_BUILD_TREE=1 npm run build
+RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS backend
 WORKDIR /src

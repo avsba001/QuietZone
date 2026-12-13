@@ -84,15 +84,13 @@ DPDFNET_MODEL_URL=https://cdn.example.com/quietzone/dpdfnet_baseline.onnx
 
 ## 开发和发布
 
-需要 Go 1.25、Node 22、Python 3、Bash、OpenSSL、curl、tar、unzip 和 sha256sum。前端构建产物和模型均不入 Git。Node 05a 源码仅留作旧版回归。
+需要 Go 1.25、Node 22、Python 3、Bash、OpenSSL、curl、tar、unzip 和 sha256sum。前端构建产物和模型均不入 Git。前端只有频道树入口。LiveKit 客户端由 npm 锁文件管理，随 Vue 打包。
 
 ```bash
 npm ci
 npm run build
 bash tests/check.sh
 go test ./...
-bash tests/go-assets.sh
-QUIETZONE_BUILD_TREE=1 npm run build
 npx playwright install chromium --only-shell
 node tests/channels.mjs
 python3 -m venv /tmp/quietzone-build
