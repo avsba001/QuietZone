@@ -309,6 +309,7 @@ func main() {
 		}
 	}
 	mux := http.NewServeMux()
+	registerNoise(mux)
 	mux.HandleFunc("/api/direct", a.directSignal)
 	if a.media != nil {
 		mux.HandleFunc("/rtc", a.signal)

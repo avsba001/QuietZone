@@ -1,5 +1,11 @@
 # 验证进度 · 2026-12-13
 
+## 通话内 AI 降噪
+
+Windows 双 Chromium 加本机 LiveKit 1.9.9，`QUIETZONE_TEST_DENOISE=1` 运行 `node tests/media.mjs`：RNNoise、GTCRN、DPDFNet 各切换后远端入站 RTP 分别增长 23、30、18 包，确认发布的是处理轨而非采集轨。RNNoise 的 P2P 和 SFU 发送器共享同一处理轨；AI 静音后原始采集轨结束。回退、跨房隔离及旧票检查通过。此测试不代表主观降噪效果、长时稳定或公网表现。
+
+RNNoise 从已发布镜像的校验层提取，`node tests/wasm.cjs` 通过；本次未重跑完整资源构建。Go 版目前使用同源模型文件，未迁移 05a 的 CDN 配置，也未部署新版测试服务器。
+
 ## 2026-12-13 · 频道音质
 
 Windows Go 测试、Vue 构建、tests/channels.mjs、tests/media.mjs 和 bash tests/check.sh 通过。双 Chromium 合成输入、本机 LiveKit：第 7 档 SFU 与 P2P 发送上限 64000，SFU 改档入站 RTP 增量 30/19，音乐第 9 档发送上限 128000，静音端未重新采集，分房 2 秒增量 0/0。修正移回时断开回调先执行的竞态。测试服已备份升级，内部 HTTPS 检查 5 个原频道结构及默认 48 kbps，前端资源摘要匹配。未验证真实双声道、各档实测速率及 DTX 效果。

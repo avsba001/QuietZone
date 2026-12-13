@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import {denoise,type Model} from './denoise'
 import { mobile, startDirect } from './direct'
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
@@ -102,6 +103,38 @@ let room: Room | undefined
 const audioState = ref('未连接语音'), active = ref(false)
 const players = new Set<HTMLMediaElement>()
 const muted=ref(false)
+const model=ref<Model>('off'),noiseState=ref('')
+const useModel=computed(()=>mobile||profile.value.music||profile.value.stereo?'off':model.value)
+let processing:AbortController|undefined
+function stopProcessing(){processing?.abort();processing=undefined;noiseState.value=''}
+async function publishMic(r:Room){
+  const p=profile.value
+  const chosen=useModel.value
+  if(chosen==='off'){
+    await r.localParticipant.setMicrophoneEnabled(true,{},publishOptions(p))
+    return
+  }
+  stopProcessing()
+  const controller=processing=new AbortController()
+  noiseState.value='正在加载 AI 降噪'
+  try{
+    const track=await denoise(chosen,{deviceId:input.value||undefined,echoCancellation:true,autoGainControl:true},controller.signal,()=>{
+      if(processing!==controller||room!==r)return
+      muted.value=true;syncDirect();stopProcessing()
+      void r.localParticipant.setMicrophoneEnabled(false).catch(()=>{if(room===r)hangup()})
+      noiseState.value='AI 降噪已停止，麦克风已静音'
+    })
+    controller.signal.throwIfAborted()
+    await r.localParticipant.publishTrack(track,{...publishOptions(p),source:Track.Source.Microphone})
+    controller.signal.throwIfAborted()
+    noiseState.value='AI 降噪已启用'
+  }catch(error){
+    if(controller.signal.aborted)throw error
+    stopProcessing();muted.value=true
+    await r.localParticipant.setMicrophoneEnabled(false)
+    noiseState.value='AI 降噪启动失败，麦克风已静音'
+  }
+}
 let closing=Promise.resolve()
 let changingMic=false
 const allowDirect=ref(false), outputVolume=ref(100)
@@ -112,6 +145,7 @@ const storageKey='quietzone.settings.v1'
 try{
  const saved=JSON.parse(localStorage.getItem(storageKey)||'{}')
  allowDirect.value=!mobile&&saved.direct===true
+ if(['rn','gt','dp'].includes(saved.model))model.value=saved.model
  if(Number.isInteger(saved.volume)&&saved.volume>=0&&saved.volume<=100)outputVolume.value=saved.volume
  theme.value=saved.theme==='light'?'light':'dark'
  if(typeof saved.input==='string')input.value=saved.input
@@ -125,11 +159,12 @@ async function setOutput(player:HTMLMediaElement){
  player.volume=outputVolume.value/100
  if(sinkAvailable)try{await player.setSinkId(output.value)}catch{audioError.value='播放设备不可用，请选择系统默认设备'}
 }
-watch([input,output,theme,allowDirect,outputVolume],()=>{
- try{localStorage.setItem(storageKey,JSON.stringify({direct:allowDirect.value,volume:outputVolume.value,input:input.value,output:output.value,theme:theme.value}))}catch{audioError.value='浏览器不允许记住设置'}
+watch([input,output,theme,allowDirect,outputVolume,model],()=>{
+ try{localStorage.setItem(storageKey,JSON.stringify({direct:allowDirect.value,volume:outputVolume.value,input:input.value,output:output.value,theme:theme.value,model:model.value}))}catch{audioError.value='浏览器不允许记住设置'}
 })
 watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('audio[data-qz-voice]').forEach(setOutput))
 watch(input,async id=>{
+ if(useModel.value!=='off')return
  const r=room
  if(!r||!active.value)return
  stopDirect?.()
@@ -151,6 +186,7 @@ function policy(m:Member){return run(async()=>{
  snapshot.value=await request<Snapshot>('direct-policy',{member:m.id,action:m.blocked?'allow':'block'})
 })}
 function hangup() {
+  stopProcessing()
   stopDirect?.();stopDirect=undefined
   const previous = room
   room = undefined
@@ -208,7 +244,7 @@ async function connectAudio() {
     if(room!==next) return
     await next.connect(location.origin.replace(/^http/,'ws'),grant.token)
     if(room!==next) { await next.disconnect(); return }
-    if(!muted.value) await next.localParticipant.setMicrophoneEnabled(true,capture,publishOptions(p))
+    if(!muted.value) await publishMic(next)
     if(room!==next) { await next.disconnect(); return }
     audioState.value='已连接语音'
     syncDirect()
@@ -219,7 +255,7 @@ async function connectAudio() {
 watch(()=>{
   const state=snapshot.value
   const id=state.members.find(member=>member.id===state.self)?.channel
-  return JSON.stringify([id,state.channels.find(c=>c.id===id)?.audio])
+  return JSON.stringify([id,state.channels.find(c=>c.id===id)?.audio,useModel.value,useModel.value==='off'?'':input.value])
 },()=>{
   const channel=me.value?.channel
   const follow=active.value && channel && snapshot.value.voice
@@ -227,7 +263,8 @@ watch(()=>{
   if (!channel) muted.value=false
   if (follow) void connectAudio()
 }, {flush:'sync'})
-onUnmounted(hangup)
+onMounted(()=>window.addEventListener('pagehide',hangup))
+onUnmounted(()=>{window.removeEventListener('pagehide',hangup);hangup()})
 const menu=ref<{x:number;y:number}|null>(null)
 const focusChannel=computed(()=>node.value??current.value)
 const drag=ref(0), anchor=ref(-1), zone=ref('')
@@ -264,8 +301,15 @@ async function toggleMic(){
   const enable=muted.value
   if(!enable){muted.value=true;syncDirect()}
   try{
-    await r.localParticipant.setMicrophoneEnabled(enable,{},publishOptions(profile.value))
-    if(room===r){muted.value=!enable;syncDirect()}
+    if(enable){
+      muted.value=false
+      await publishMic(r)
+    }else if(processing){
+      stopProcessing()
+      const track=r.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
+      if(track)await r.localParticipant.unpublishTrack(track,true)
+    }else await r.localParticipant.setMicrophoneEnabled(false)
+    if(room===r)syncDirect()
     else await r.disconnect()
   }catch{if(room===r){hangup();editError.value='麦克风切换失败，已断开语音'}}
   finally{changingMic=false}
@@ -289,6 +333,8 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
    <p class="hint">设备列表不完整时，请先连接语音授权麦克风，再打开设置。</p>
   </fieldset>
   <fieldset><legend>连接方式</legend>
+   <label>AI 降噪<select v-model="model" :disabled="mobile"><option value="off">关闭</option><option value="rn">RNNoise</option><option value="gt">GTCRN</option><option value="dp">DPDFNet</option></select></label>
+   <p v-if="mobile||profile.music||profile.stereo" class="hint">{{mobile?'移动端不加载模型':profile.music?'音乐模式不启用 AI 降噪':'双声道不启用 AI 降噪'}}</p>
    <label><input type="checkbox" v-model="allowDirect" :disabled="mobile||me?.blocked"> 允许 P2P 直连</label>
    <p class="hint">{{mobile?'移动端仅通过服务器转发。':me?.blocked?'管理员已禁止你直连。':'双方开启后优先直连，可能向对方暴露公网 IP。直连失败时由服务器转发。'}}</p>
    <p>{{active?`直连 ${routes.size} 人 · 保留 SFU 连接`:'未连接语音'}}</p>
@@ -322,7 +368,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><UserRound/>{{m.name}}</button></template>
  <p role="alert">{{editError||status}}</p>
  </section></div>
- <footer><div><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{snapshot.voice?audioState:'语音服务未启用'}}</div></div>
+ <footer><div><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{snapshot.voice?audioState:'语音服务未启用'}}<span v-if="noiseState"> · {{noiseState}}</span></div></div>
  <button v-if="active" :disabled="audioState!=='已连接语音'" @click="toggleMic"><Mic/>{{muted?'取消静音':'静音'}}</button>
  <button :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
  <div v-if="menu" class="popup" :style="{left:menu.x+'px',top:menu.y+'px'}">

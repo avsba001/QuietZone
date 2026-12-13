@@ -1,5 +1,7 @@
 # QuietZone 开发交接
 
+通话 AI 首版：`frontend/denoise.ts` 复用 48 kHz AudioWorklet 与单线程 WASM Worker，输出一条音轨供 SFU 和 P2P 共用。设置默认关闭，手机、音乐模式和双声道绕过。失败停止发布并提示静音，不回落到原始麦克风。Go 部署要随前端打包 `prepare.sh` 产出的模型和运行库，以及 `lab/audio.js`、`lab/engine.js`。下一步验证测试服资源与真实麦克风、长时负载和听感。
+
 频道音质：Go 端 cmd/quietzone/audio.go、SQLite channel_audio、管理员 POST /api/audio，前端 AudioProfile.vue、profile.ts、Tree.vue 和 direct.ts。修改生效时保留静音重连。音乐模式后续应默认绕过 AI 降噪；FEC 与带宽自适应仍由 WebRTC 协商，未实现独立开关。
 
 最新：Go 版已接入可选 P2P 与 SFU 回退。反代需转发 /api/direct 的 WebSocket Upgrade 并保留原始 Host。手机、禁用策略和未主动选择直连的客户端仅使用 SFU。管理员限制按会话生效。桌面每人最多 8 条；首次使用需在设置中明确开启，静音时关闭直连。下一步跨网络验证、故障恢复冷却及通话降噪。
