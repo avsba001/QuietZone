@@ -42,9 +42,9 @@ try {
     p.setDefaultTimeout(7000)
     await p.addInitScript(()=>{
       window.connections=[]; window.captures=0
-      window.rawTracks=[]
+      window.rawTracks=[]; window.audioOptions=[]
       const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
-      navigator.mediaDevices.getUserMedia=async opts=>{if(opts.audio)window.captures++;const stream=await gum(opts);window.rawTracks.push(...stream.getAudioTracks());return stream}
+      navigator.mediaDevices.getUserMedia=async opts=>{if(opts.audio){window.captures++;window.audioOptions.push(opts.audio)};const stream=await gum(opts);window.rawTracks.push(...stream.getAudioTracks());return stream}
       window.RTCPeerConnection=class extends RTCPeerConnection{constructor(...args){super(...args);window.connections.push(this)}}
     })
     await p.goto('http://127.0.0.1:19445/')
@@ -55,6 +55,32 @@ try {
     await connected(p)
   }
   await Promise.all([audible(owner),audible(guest)])
+  await owner.evaluate(()=>{
+    const play=HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play=function(){
+      if(this.dataset.qzVoice)return Promise.reject(new DOMException('test autoplay block','NotAllowedError'))
+      return play.call(this)
+    }
+    window.restorePlay=()=>{HTMLMediaElement.prototype.play=play}
+  })
+  await button(owner,'断开语音').click()
+  await button(owner,'连接语音').click()
+  await connected(owner)
+  await expect(button(owner,'启用播放')).toBeVisible()
+  await button(owner,'静音').click()
+  await expect.poll(()=>owner.evaluate(()=>window.rawTracks.every(t=>t.readyState==='ended'))).toBe(true)
+  await owner.evaluate(()=>window.restorePlay())
+  await button(owner,'启用播放').click()
+  await expect(button(owner,'启用播放')).toHaveCount(0)
+  await button(owner,'设置').click()
+  await owner.getByLabel('回声消除').uncheck()
+  await owner.getByLabel('自动增益').uncheck()
+  await expect(owner.getByLabel('浏览器降噪')).toBeChecked()
+  await button(owner,'完成').click()
+  await button(owner,'取消静音').click()
+  await audible(guest)
+  expect(await owner.evaluate(()=>window.audioOptions.at(-1))).toMatchObject({echoCancellation:false,autoGainControl:false,noiseSuppression:true})
+  console.log('Mute while playback blocked, release and capture settings verified')
   if(process.env.QUIETZONE_TEST_DENOISE==='1'){
     const select=async model=>{
       await button(owner,'设置').click()
@@ -66,6 +92,7 @@ try {
       await expect(owner.locator('footer')).toContainText('AI 降噪已启用',{timeout:65000})
       await audible(guest)
       expect(await owner.evaluate(()=>window.connections.filter(c=>c.connectionState==='connected').flatMap(c=>c.getSenders()).some(s=>s.track?.kind==='audio'&&!window.rawTracks.includes(s.track)))).toBe(true)
+      expect(await owner.evaluate(()=>window.audioOptions.at(-1))).toMatchObject({echoCancellation:false,autoGainControl:false,noiseSuppression:false})
       console.log('Processed audio publication verified:',model)
     }
     await button(owner,'静音').click()
@@ -152,7 +179,7 @@ try {
   await owner.locator('.tree-name').filter({hasText:'大厅'}).click()
   await quality(9)
   await expect.poll(()=>rates(owner),{timeout:15000}).toContain(128000)
-  await expect(guest.locator('.details .hint')).toContainText('128 kbps')
+  await expect(guest.locator('.details > p.hint')).toContainText('128 kbps')
   await connected(guest)
   expect(await captures(guest)).toBe(count)
   console.log('Music profile and mute retention verified')
