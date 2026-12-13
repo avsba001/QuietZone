@@ -35,6 +35,7 @@ type member struct {
 }
 
 type session struct {
+	lastChat      time.Time
 	direct        *directSocket
 	mobile        bool
 	voiceRevision uint64
@@ -43,6 +44,8 @@ type session struct {
 }
 
 type app struct {
+	chat   map[int][]chatMessage
+	chatID uint64
 	db     *sql.DB
 	nextID int
 	media  *mediaConfig
@@ -98,6 +101,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		Inherit                bool
 		Name, Password, Member string
 		Action                 string
+		Text                   string
 		Channel                int
 	}
 	if !isRead {
@@ -210,6 +214,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"token": key})
 		return
 	case "/api/tree":
+	case "/api/chat":
+		if !a.postChat(w, self, input.Channel, input.Text, now) {
+			return
+		}
 	case "/api/switch", "/api/move", "/api/leave":
 		if self == nil {
 			http.Error(w, "请先加入", 401)
@@ -264,16 +272,19 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		members = append(members, s.member)
 	}
 	var me string
+	var chat []chatMessage
 	if self != nil {
 		me = self.ID
+		chat = a.chat[self.Channel]
 	}
 	json.NewEncoder(w).Encode(struct {
-		Channels []channel `json:"channels"`
-		Members  []member  `json:"members"`
-		Self     string    `json:"self"`
-		MaxUsers int       `json:"maxUsers"`
-		Voice    bool      `json:"voice"`
-	}{a.channels, members, me, a.maxUsers, a.media != nil})
+		Channels []channel     `json:"channels"`
+		Members  []member      `json:"members"`
+		Self     string        `json:"self"`
+		MaxUsers int           `json:"maxUsers"`
+		Voice    bool          `json:"voice"`
+		Chat     []chatMessage `json:"chat,omitempty"`
+	}{a.channels, members, me, a.maxUsers, a.media != nil, chat})
 }
 
 const defaultMaxUsers = 10

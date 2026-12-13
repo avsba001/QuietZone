@@ -5,13 +5,14 @@ import { mobile, startDirect } from './direct'
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, PhoneOff } from 'lucide-vue-next'
-import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines, MessageSquare, Send } from 'lucide-vue-next'
 import AudioProfile from './AudioProfile.vue'
 import {publishOptions,type Profile} from './profile'
 type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
 const editor=ref<InstanceType<typeof AudioProfile>>()
 type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean }
-type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean }
+type ChatMessage = {id:number;name:string;text:string;at:string}
+type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean; chat?: ChatMessage[] }
 const snapshot = ref<Snapshot>({ channels: [], members: [], self: '' })
 const collapsed = ref(new Set<number>())
 const me = computed(() => snapshot.value.members.find(m => m.id === snapshot.value.self))
@@ -99,6 +100,23 @@ async function edit(action:string,id:number){
 async function poll() { if (busy.value) return; await run(refresh) }
 onMounted(() => { void poll(); timer = window.setInterval(poll, 1500) })
 onUnmounted(() => window.clearInterval(timer))
+const draft=ref(''), chatError=ref(''), sendingChat=ref(false), chatLog=ref<HTMLElement>()
+const chatMessages=computed(()=>snapshot.value.chat??[])
+const formatChatTime=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit'})
+watch(()=>[me.value?.id,me.value?.channel].join(':'),()=>{draft.value='';chatError.value=''}, {flush:'sync'})
+watch(()=>[current.value?.id,chatMessages.value.at(-1)?.id].join(':'),()=>{
+  if(chatLog.value)chatLog.value.scrollTop=chatLog.value.scrollHeight
+},{flush:'post'})
+async function sendChat(){
+  const sender=me.value, text=draft.value.trim()
+  if(!sender||!text||busy.value||sendingChat.value)return
+  sendingChat.value=true;busy.value=true;chatError.value=''
+  try{
+    snapshot.value=await request<Snapshot>('chat',{channel:sender.channel,text})
+    draft.value=''
+  }catch(e){chatError.value=e instanceof Error?e.message:'发送失败'}
+  finally{busy.value=false;sendingChat.value=false}
+}
 let room: Room | undefined
 const audioState = ref('未连接语音'), active = ref(false)
 const players = new Set<HTMLMediaElement>()
@@ -397,6 +415,21 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
  <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><UserRound/>{{m.name}}</button></template>
  <p role="alert">{{editError||status}}</p>
+ <section v-if="current" class="channel-chat" aria-labelledby="channel-chat-heading">
+ <h2 id="channel-chat-heading"><MessageSquare/> 频道聊天 <span class="hint">· {{current.name}}</span></h2>
+ <div ref="chatLog" class="chat-log" role="log" aria-label="频道消息">
+ <p v-if="!chatMessages.length" class="hint">暂无消息</p>
+ <article v-for="msg in chatMessages" :key="msg.id" class="chat-message">
+ <div><b>{{msg.name}}</b> <time :datetime="msg.at">{{formatChatTime.format(new Date(msg.at))}}</time></div>
+ <p>{{msg.text}}</p>
+ </article>
+ </div>
+ <form @submit.prevent="sendChat">
+ <input v-model="draft" aria-label="频道消息" placeholder="输入消息" maxlength="500" autocomplete="off" :readonly="sendingChat">
+ <button class="primary" :disabled="!draft.trim()||sendingChat"><Send/>发送</button>
+ </form>
+ <p v-if="chatError" role="alert">{{chatError}}</p>
+ </section>
  </section></div>
  <footer><div><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{snapshot.voice?audioState:'语音服务未启用'}}<span v-if="noiseState"> · {{noiseState}}</span></div></div>
  <button v-if="active" :disabled="audioState!=='已连接语音'" @click="toggleMic"><Mic/>{{muted?'取消静音':'静音'}}</button>
@@ -411,4 +444,11 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
 .preferences label{display:flex;align-items:center;gap:8px;margin:8px 0}.preferences select,.preferences input[type=range]{margin-left:auto;width:60%;min-width:0;accent-color:var(--accent)}
 .preferences legend{color:var(--accent);font-weight:600}.preferences small{color:var(--muted)}
 .desk{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}.desk .top{height:54px}.desk button{display:inline-flex;gap:7px;align-items:center;min-height:34px;overflow-wrap:anywhere}.desk svg{width:16px;height:16px;flex:none}.desk .panes{display:grid;grid-template-columns:clamp(260px,25%,370px) minmax(0,1fr);min-height:0}.desk aside,.desk .details{overflow:auto;padding:14px;overflow-wrap:anywhere}.desk aside{background:var(--panel);border-right:1px solid var(--line)}.desk .details{padding:26px}.desk h1,.desk h2{margin:10px 0}.desk .line,.desk footer,.desk .tools{display:flex;align-items:center}.desk .tools{flex-wrap:wrap;gap:6px;margin:14px 0}.desk .line button,.desk .tree-member,.desk .popup button{background:transparent;border:0;text-align:left;padding:6px}.desk .line button:hover,.desk .popup button:hover,.desk .tree-member:hover,.desk .chosen{background:var(--selection);color:var(--accent)}.desk .space,.desk .disclose{flex:0 0 28px}.desk .tree-name{flex:1;min-width:0}.desk .tree-member{margin-left:46px;width:calc(100% - 46px)}.desk .tree-member[draggable=true]{cursor:grab}.desk .before{box-shadow:inset 0 2px var(--accent)}.desk .after{box-shadow:inset 0 -2px var(--accent)}.desk .inside{outline:2px solid var(--accent)}.rootzone{position:sticky;bottom:0;background:var(--panel);border:1px dashed var(--muted);padding:12px;text-align:center}.desk footer{padding:10px 16px;background:var(--panel);border-top:1px solid var(--line);gap:8px;flex-wrap:wrap}.desk footer>div{margin-right:auto;overflow-wrap:anywhere}.desk .popup{position:fixed;z-index:10;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px;width:195px;max-height:90dvh;overflow:auto;box-shadow:0 6px 25px #0005}.desk .popup button{display:flex;width:100%}.desk select{max-width:100%;height:36px}.desk [role=alert]{color:var(--danger)}@media(max-width:650px){.desk .panes{grid-template-columns:100%;grid-template-rows:45% 55%}.desk .details{padding:12px}.desk .top{padding:0 10px}.desk form{grid-template-columns:1fr}.desk footer{padding:6px}}
+.channel-chat{margin-top:16px;border-top:1px solid var(--line);padding-top:4px}
+.channel-chat h2{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:1rem}
+.chat-log{height:clamp(120px,28dvh,340px);overflow:auto;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.chat-message+ .chat-message{margin-top:8px}.chat-message time{color:var(--muted);font-size:.8em}
+.chat-message p{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.desk .channel-chat form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:8px}
+.channel-chat input{min-width:0}.channel-chat button{white-space:nowrap}
 </style>
