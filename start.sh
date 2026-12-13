@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-mkdir -p private tls
+mkdir -p private tls data
 if [ ! -f private/lab.env ];then
  ip="${1:-}"
  echo "$ip"|grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || { echo '请提供服务器 IPv4 地址'; exit 1; }
@@ -29,6 +29,8 @@ ADMIN=$(openssl rand -hex 16)
 STUN=stun:stun.l.google.com:19302
 CFG
 fi
+if [ ! -s private/livekit.yaml ]; then echo "缺少 private/livekit.yaml，请恢复与 lab.env 匹配的配置" >&2; exit 1; fi
+if [ -f private/channels.sqlite ] && [ ! -f data/channels.sqlite ]; then echo "检测到旧频道库，请停服并按 README 迁移后再启动" >&2; exit 1; fi
 docker compose pull
 docker compose up -d --no-build
 grep -E '^(PIN|ADMIN)=' private/lab.env

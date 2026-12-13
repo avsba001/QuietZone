@@ -44,6 +44,7 @@ type session struct {
 }
 
 type app struct {
+	pin    string
 	chat   map[int][]chatMessage
 	chatID uint64
 	db     *sql.DB
@@ -188,7 +189,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/api/join":
 		admin := a.admin != "" && subtle.ConstantTimeCompare([]byte(input.Password), []byte(a.admin)) == 1
-		if input.Password != "" && !admin {
+		if !admin && subtle.ConstantTimeCompare([]byte(input.Password), []byte(a.pin)) != 1 {
 			http.Error(w, "口令不正确", 403)
 			return
 		}
@@ -293,11 +294,18 @@ func main() {
 	addr := flag.String("listen", "127.0.0.1:8445", "loopback preview address")
 	file := flag.String("db", "private/channels.sqlite", "SQLite path")
 	maxUsers := flag.Int("max-users", defaultMaxUsers, "maximum concurrent users across all channels")
+	container := flag.Bool("container", false, "use deployment settings")
 	flag.Parse()
+	if *container {
+		if err := containerEnv(); err != nil {
+			log.Fatal(err)
+		}
+		*addr = envOr("QUIETZONE_LISTEN", *addr)
+	}
 	if *maxUsers < 1 {
 		log.Fatal("max-users must be positive")
 	}
-	if !strings.HasPrefix(*addr, "127.0.0.1:") {
+	if !*container && !strings.HasPrefix(*addr, "127.0.0.1:") {
 		log.Fatal("channel preview requires loopback")
 	}
 	if err := os.MkdirAll("private", 0700); err != nil {
@@ -312,6 +320,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if *container {
+		a.pin = os.Getenv("PIN")
+	}
 	a.maxUsers = *maxUsers
 	if url := os.Getenv("QUIETZONE_LIVEKIT_URL"); url != "" {
 		a.media = &mediaConfig{url, os.Getenv("LIVEKIT_API_KEY"), os.Getenv("LIVEKIT_API_SECRET")}
@@ -321,6 +332,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	registerNoise(mux)
+	labRoutes(mux)
 	mux.HandleFunc("/api/direct", a.directSignal)
 	if a.media != nil {
 		mux.HandleFunc("/rtc", a.signal)
@@ -334,9 +346,9 @@ func main() {
 	})
 	mux.HandleFunc("/lab/tree-ui.css", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "lab/tree-ui.css") })
 	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "frontend/tree.html") })
-	server := &http.Server{Addr: *addr, Handler: mux, ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second}
-	log.Printf("Channel preview: http://%s", *addr)
-	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	server := &http.Server{Addr: *addr, Handler: headers(mux), ReadTimeout: 8 * time.Second, WriteTimeout: 120 * time.Second}
+	log.Printf("QuietZone listening on %s", *addr)
+	if err := serve(server, *container); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }

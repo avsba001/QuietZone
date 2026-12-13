@@ -30,7 +30,7 @@ const $=id=>document.getElementById(id), out=(id,t)=>$(id).textContent=t, audio=
 out('host',location.origin+' · '+navigator.userAgent)
 out('secure',isSecureContext?'通过':'不可用')
 try{
- const w=new WebSocket('wss://'+location.host+'/probe')
+ const w=new WebSocket(location.origin.replace(/^http/,'ws')+'/probe')
  let ok=false
  w.onmessage=e=>{if(e.data==='OK'){ok=true;out('ws','通过')}}
  w.onclose=()=>{if(!ok)out('ws','失败，请检查证书或代理')}

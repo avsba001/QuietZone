@@ -9,6 +9,8 @@ func registerNoise(mux *http.ServeMux) {
 		w.Write([]byte(`{"rn":{"url":"rn.wasm"},"gt":{"url":"gtcrn_simple.onnx"},"dp":{"url":"dpdfnet_baseline.onnx"}}`))
 	})
 	files := map[string]string{
+		"ui.js": "text/javascript", "ort.webgpu.min.js": "text/javascript",
+		"ort-wasm-simd-threaded.asyncify.mjs": "text/javascript", "ort-wasm-simd-threaded.asyncify.wasm": "application/wasm",
 		"audio.js": "text/javascript", "engine.js": "text/javascript", "ort.wasm.min.js": "text/javascript",
 		"rn.wasm": "application/wasm", "ort-wasm-simd-threaded.wasm": "application/wasm",
 		"ort-wasm-simd-threaded.mjs": "text/javascript", "gtcrn_simple.onnx": "application/octet-stream", "dpdfnet_baseline.onnx": "application/octet-stream",

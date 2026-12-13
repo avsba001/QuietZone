@@ -417,7 +417,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <div v-if="drag" class="rootzone" :class="{inside:anchor===0}" @dragover="over($event,0)" @drop.prevent="drop($event,0)">移到顶级</div>
  </aside>
  <section class="details" @scroll="dismiss">
- <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24"></label><label>管理员口令（访客留空）<input type="password" v-model="password"></label><button class="primary">加入</button></form></template>
+ <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24"></label><label>服务器或管理员口令（未设置可留空）<input type="password" v-model="password"></label><button class="primary">加入</button></form></template>
  <template v-else-if="target"><span class="label">成员详情</span><h1>{{target.name}}</h1><p>{{target.admin?'管理员':'访客'}} · {{snapshot.channels.find(c=>c.id===target?.channel)?.name}}</p>
  <p v-if="target.id!==me.id&&target.channel===me.channel&&active">{{routes.has(target.id)?'P2P 直连':'SFU 优先或等待音轨'}}</p>
  <button v-if="me.admin&&target.id!==me.id" @click="policy(target)">{{target.blocked?'允许直连':'禁止直连'}}</button>

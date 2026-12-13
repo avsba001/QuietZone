@@ -11,6 +11,7 @@ services:
     network_mode: host
     volumes:
       - ./tls:/suite/tls
+      - ./data:/data
     env_file: ./private/lab.env
     depends_on: [sfu]
     restart: unless-stopped
