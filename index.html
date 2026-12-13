@@ -1,13 +1,15 @@
-<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Voice Lab · 通话测试</title>
-<style>
-body{background:#0d1625;color:#e5efff;font:16px/1.65 system-ui;max-width:750px;margin:6vh auto;padding:18px}section{background:#19263b;border:1px solid #314059;border-radius:18px;padding:22px;margin:20px 0}a,small{color:#64e9c8}nav,article{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}input,button{border:0;background:#2c405a;color:white;border-radius:9px;font:inherit;padding:10px;margin:4px 0;max-width:90%}button{cursor:pointer}#join{background:#64e9c8;color:#123039}button:disabled{opacity:.45}p{color:#b6c7dc}article{padding:10px 0;border-top:1px solid #34435b}#state{color:#ffd992}input::placeholder{color:#c0cce0}
-</style>
-<nav><small>VOICE LAB　/　05</small><a href="/lab/">降噪实验室 ↗</a><a href="/probe-page">连接检测 ↗</a></nav>
-<h1>混合语音测试</h1>
-<section><nav><input id=name maxlength=24 placeholder="昵称" aria-label="昵称"><input id=pin type=password placeholder="测试口令" aria-label="测试口令"><button id=join>加入频道</button></nav>
-<p><label><input id=direct type=checkbox checked> 允许 P2P 直连</label>　双方开启后可能相互获知公网 IP。关闭后仅经 LiveKit 转发，仍可能使用 UDP。</p>
-<nav><button id=mute disabled>静音</button><button id=play disabled>恢复播放</button><button id=leave disabled>退出</button></nav>
-<p id=state>等待加入 · 请戴耳机</p></section>
-<section><h3>频道成员 <small id=count>0 / 10</small></h3><div id=members></div></section>
-<p>此页测试原始通话链路。麦克风同时发布到 LiveKit，直连收到音频后取消对应的服务器订阅。管理员限制对当前会话有效。</p>
-<script src="/lab/livekit.js"></script><script src="/lab/room.js"></script></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>QuietZone · 语音测试房间</title>
+  <link rel="stylesheet" href="/lab/room-ui.css">
+  <script defer src="/lab/livekit.js"></script>
+  <script type="module" src="/lab/room-ui.mjs"></script>
+</head>
+<body>
+  <div id="app">正在加载 QuietZone…</div>
+  <noscript>语音房间需要启用 JavaScript。</noscript>
+</body>
+</html>

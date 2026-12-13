@@ -24,7 +24,7 @@ CFG
  cat >private/lab.env <<CFG
 HOSTS=$ip
 SECRET=$secret
-PIN=$(openssl rand -hex 8)
+PIN=
 ADMIN=$(openssl rand -hex 16)
 STUN=stun:stun.l.google.com:19302
 CFG

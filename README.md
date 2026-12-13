@@ -16,7 +16,7 @@ cd QuietZone
 bash start.sh 服务器IPv4
 ```
 
-将最后一项替换为客户端可达的 IPv4。脚本首次生成 private/ 下的配置与口令，拉取应用镜像和 LiveKit，打印成员 PIN 与管理员 ADMIN。后续启动沿用配置。不要分享 ADMIN、SECRET 或 tls/key.pem。
+将最后一项替换为客户端可达的 IPv4。脚本首次生成 private/ 下的配置与口令，拉取应用镜像和 LiveKit，默认允许访客留空进入，只打印配置项（含管理员口令，请勿分享）。已有部署要开放访客，在 `private/lab.env` 设 `PIN=` 并重建 lab 容器；非空仍要求成员口令。后续启动沿用配置。不要分享 ADMIN、SECRET 或 tls/key.pem。
 
 | 地址 | 用途 |
 | --- | --- |
@@ -42,9 +42,29 @@ docker compose ps
 
 main 推送后运行测试、编译 RNNoise、校验模型与运行库、构建 Linux amd64/arm64 镜像。发布 latest 和 sha-完整提交号。v 开头的标签另发布同名镜像。PR 只运行检查。可在 Actions 手动运行。回滚时在项目 .env 设置 `QUIETZONE_TAG=sha-已成功发布的完整提交号` 再运行 bash start.sh。恢复追踪最新版时移除该设置。停止服务执行 `docker compose down`，保留 private/ 和 tls/。
 
+## 自定义降噪模型 CDN
+
+部署管理员可在 `private/lab.env` 中独立配置三个完整的 HTTPS 下载地址。只需填写要外置的模型；未配置或留空的模型仍从容器下载。
+
+```dotenv
+RNNOISE_MODEL_URL=https://cdn.example.com/quietzone/rn.wasm
+GTCRN_MODEL_URL=https://cdn.example.com/quietzone/gtcrn_simple.onnx
+DPDFNET_MODEL_URL=https://cdn.example.com/quietzone/dpdfnet_baseline.onnx
+```
+
+用已包含此功能的镜像部署后，修改配置并执行 `docker compose up -d --no-deps --force-recreate lab`。
+
+- 上传与所用 QuietZone 镜像中 `lab/` 下完全相同的文件。浏览器校验 SHA-256，校验或下载失败会报错，不会静默改从容器下载。升级镜像时若模型变更，先上传新文件并使用新的版本化 URL。
+- CDN 须直接返回文件（不重定向），使用浏览器信任的 HTTPS 证书，并发送 `Access-Control-Allow-Origin: *` 或允许 QuietZone 页面来源。建议为版本化文件开启 CDN 缓存。RNNoise 的 `rn.wasm` 包含模型及其推理代码；ONNX Runtime、Worker 和通话资源仍由容器提供。
+- 下载地址会公开给访问降噪实验室的浏览器，不要在 URL 中放访问令牌或其他密钥。客户端直接连接 CDN，CDN 可见客户端地址，但不会收到麦克风音频。
+
+## Go 频道树预览
+
+需要 Go 1.25。PowerShell 先设置 `$env:QUIETZONE_BUILD_TREE='1'`，再执行 `npm ci`、`npm run build`、`go run ./cmd/quietzone`，打开 http://127.0.0.1:8445/。可通过环境变量 `QUIETZONE_ADMIN` 启用预览管理员；访客留空口令。当前不提供媒体，也不替换 05a。
+
 ## 本地开发
 
-Node 22、OpenSSL、Python 3、Bash、curl、unzip、tar、sha256sum。先执行 bash tests/check.sh。完整构建使用下面的命令。大文件来自固定版本的依赖，运行时由容器本地提供。
+Node 22、OpenSSL、Python 3、Bash、curl、unzip、tar、sha256sum。先执行 `npm ci`、`npm run build`，再执行 `bash tests/check.sh`。完整构建使用下面的命令。大文件来自固定版本的依赖，运行时由容器本地提供。
 
 ```bash
 python3 -m venv /tmp/quietzone-build
@@ -55,4 +75,4 @@ node tests/wasm.cjs
 docker build -t quietzone:local .
 ```
 
-源码运行时应用还需要同机 LiveKit 和环境变量。首次使用请优先使用 Compose。当前验证范围见 [PROGRESS.md](PROGRESS.md)。
+Vue 首页构建到 `lab/room-ui.mjs` 和 `lab/room-ui.css`，由现有 Node HTTPS 服务和镜像提供。仅在本机预览时可设 `LISTEN_HOST=127.0.0.1`。实际通话还需要同机 LiveKit 和环境变量。首次使用请优先使用 Compose。当前验证范围见 [PROGRESS.md](PROGRESS.md)。

@@ -12,3 +12,9 @@ lab/*.onnx
 lab/ort*.js
 lab/ort*.mjs
 lab/livekit.js
+
+node_modules/
+/lab/room-ui.css
+/lab/room-ui.mjs
+/lab/tree-ui.css
+/lab/tree-ui.mjs
