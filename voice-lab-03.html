@@ -1,0 +1,129 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>自签 HTTPS · 语音检测</title>
+<style>
+*{box-sizing:border-box}body{background:#101723;color:#edf3ff;font:16px/1.6 system-ui;margin:0}main{max-width:680px;margin:6vh auto;padding:22px}small,b{color:#60e6c4}small{letter-spacing:2px}h1{margin:6px 0;font-size:30px}p,footer{color:#a8bad0;font-size:14px}section{padding:8px 22px;background:#192537;border:1px solid #314158;border-radius:18px;margin:24px 0}div{padding:15px 0;display:flex;justify-content:space-between;gap:12px}div+div{border-top:1px solid #304059}b{text-align:right;font-size:14px;max-width:65%;overflow-wrap:anywhere}button{border:0;border-radius:10px;background:#60e6c4;color:#102435;font:bold 16px system-ui;padding:14px 22px;margin-right:10px}button:disabled{opacity:.4}button:enabled{cursor:pointer}#stop{background:#d7e3f6}progress{width:100%;accent-color:#60e6c4}footer{margin-top:16px}#error{color:#ffbb93;overflow-wrap:anywhere}
+</style>
+<main><small>VOICE LAB　/　03</small><h1>自签 HTTPS 语音检测</h1>
+<p id="host"></p>
+<section>
+<div>安全上下文<b id="secure"></b></div>
+<div>WSS 握手与收包<b id="ws">连接中</b></div>
+<div>麦克风<b id="mic">等待授权</b></div>
+<progress max="1" value="0"></progress>
+<div>信令交换<b id="step">未开始</b></div>
+<div>收集状态<b id="gather">—</b></div>
+<div>候选类型<b id="types">—</b></div>
+<div>ICE 诊断<b id="diag">—</b></div>
+<div>ICE 候选数 · 发 / 收<b id="count">—</b></div>
+<div>ICE 状态 · 发 / 收<b id="ice">—</b></div>
+<div>发送音频<b id="tx">—</b></div>
+<div>WebRTC 回环<b id="rtc">未开始</b></div>
+<div>接收音频<b id="rx">等待数据</b></div>
+</section>
+<p><label><input type="checkbox" id="stun"> 使用 Google STUN（stun.l.google.com:19302）</label><br>开启后该服务可见你的公网 IP，不接收音频。停止后可切换。</p>
+<button id="start">开始检测</button><button id="stop" disabled>停止</button>
+<p><label><input type="checkbox" id="hear"> 播放回传声音（请先戴耳机）</label></p>
+<audio autoplay muted playsinline></audio><p id="error"></p>
+<footer>请说几句话，观察音量和收包数。两个连接均在本页，声音不上传、不录制。WSS 仅接收测试消息。安全上下文通过不代表证书已受信任。</footer></main>
+<script>
+const $=id=>document.getElementById(id), out=(id,t)=>$(id).textContent=t, audio=document.querySelector('audio')
+out('host',location.origin+' · '+navigator.userAgent)
+out('secure',isSecureContext?'通过':'不可用')
+try{
+ const w=new WebSocket('wss://'+location.host+'/probe')
+ let ok=false
+ w.onmessage=e=>{if(e.data==='OK'){ok=true;out('ws','通过')}}
+ w.onclose=()=>{if(!ok)out('ws','失败，请检查证书或代理')}
+ setTimeout(()=>{if(!ok){out('ws','连接失败或超时');w.close()}},6000)
+}catch(e){out('ws',e.message)}
+$('hear').onchange=()=>{audio.muted=!$('hear').checked;if(audio.srcObject)audio.play().catch(e=>out('error',e.message))}
+let active
+function stop(){
+ const s=active;if(!s)return
+ active=null;$('stun').disabled=false;out('rtc','已停止');clearTimeout(s.timeout);clearInterval(s.timer);s.stream?.getTracks().forEach(t=>t.stop())
+ s.a?.close();s.b?.close();s.ctx?.close();audio.srcObject=null
+ document.querySelector('progress').value=0
+ $('start').disabled=false;$('stop').disabled=true;out('mic','已停止')
+}
+$('stop').onclick=stop;window.onpagehide=stop
+$('start').onclick=async()=>{
+ const s=active={}
+ $('stun').disabled=true
+ const show=(id,v)=>{if(active===s)out(id,v)}
+ for(const id of ['gather','types','diag','count','ice','tx','step'])show(id,'—')
+ $('start').disabled=true;$('stop').disabled=false
+ out('error','');out('rx','等待数据');out('rtc','等待采集');out('mic','请求权限中')
+ try{
+ if(!navigator.mediaDevices?.getUserMedia)throw Error('浏览器未开放麦克风接口，请检查 HTTPS 信任状态')
+ const stream=await navigator.mediaDevices.getUserMedia({audio:true})
+ if(active!==s){stream.getTracks().forEach(t=>t.stop());return}
+ s.stream=stream;out('mic','已采集')
+ const ctx=s.ctx=new AudioContext(), meter=ctx.createAnalyser(),data=new Float32Array(meter.fftSize)
+ ctx.createMediaStreamSource(stream).connect(meter);ctx.resume()
+ const config={iceServers:$('stun').checked?[{urls:'stun:stun.l.google.com:19302'}]:[]}
+ const a=s.a=new RTCPeerConnection(config),b=s.b=new RTCPeerConnection(config)
+ const kinds=[new Set(),new Set()]
+ const gathering=()=>show('gather',a.iceGatheringState+' / '+b.iceGatheringState)
+ gathering()
+ const n=[0,0],flush=[]
+ function link(from,to,i){
+   from.onicegatheringstatechange=gathering
+   from.onicecandidateerror=e=>show('diag',(i?'收':'发')+' '+e.errorCode+' '+e.errorText)
+   let ready=false
+   const queue=[]
+   async function add(c){
+     try{await to.addIceCandidate(c)}
+     catch(e){show('error','ICE '+e.message)}
+   }
+   flush[i]=async()=>{ready=true;for(const c of queue)await add(c)}
+   from.onicecandidate=({candidate:c})=>{
+     if(!c||!c.candidate)return
+     kinds[i].add(c.type||'未知')
+     show('types',kinds.map(k=>[...k].join(', ')||'—').join(' / '))
+     n[i]++;show('count',n.join(' / '))
+     if(ready)add(c);else queue.push(c)
+   }
+ }
+ link(a,b,0);link(b,a,1)
+ show('count','0 / 0')
+ function status(){
+   show('ice',a.iceConnectionState+' / '+b.iceConnectionState)
+   show('rtc',a.connectionState+' / '+b.connectionState)
+ }
+ for(const pc of [a,b])pc.oniceconnectionstatechange=pc.onconnectionstatechange=status
+ status()
+ s.timeout=setTimeout(()=>{
+   if(active===s&&!s.rx&&!$('error').textContent)show('error',n.includes(0)?'15 秒未收包，至少一端没有 ICE 候选。请保留本页状态。':'15 秒未收包，请记录信令、ICE 和发送包数。')
+ },15000)
+ a.addTrack(stream.getAudioTracks()[0],stream)
+ b.ontrack=e=>{if(active===s){audio.srcObject=new MediaStream([e.track]);audio.play().catch(()=>out('error','请重新勾选播放回传声音'))}}
+ s.timer=setInterval(async()=>{
+ if(active!==s)return
+ meter.getFloatTimeDomainData(data)
+ document.querySelector('progress').value=Math.sqrt(data.reduce((v,x)=>v+x*x,0)/data.length)*5
+ try{
+ const [tx,rx]=await Promise.all([a.getStats(),b.getStats()])
+ tx.forEach(r=>{if(r.type==='outbound-rtp'&&r.kind==='audio')show('tx',r.packetsSent+' 包')})
+ rx.forEach(r=>{if(r.type==='inbound-rtp'&&r.kind==='audio'){
+   s.rx=r.packetsReceived
+   show('rx',r.packetsReceived+' 包 · '+r.bytesReceived+' 字节')
+   if(s.rx&&$('error').textContent.startsWith('15 秒'))show('error','')
+ }})
+ }catch(e){show('error',e.message)}
+ },250)
+ show('step','创建 Offer')
+ const offer=await a.createOffer()
+ await a.setLocalDescription(offer)
+ show('step','接收 Offer')
+ await b.setRemoteDescription(offer)
+ await flush[0]()
+ show('step','创建 Answer')
+ const answer=await b.createAnswer()
+ await b.setLocalDescription(answer)
+ show('step','接收 Answer')
+ await a.setRemoteDescription(answer)
+ await flush[1]()
+ show('step','完成')
+ }catch(e){if(active===s){const captured=!!s.stream;stop();out(captured?'rtc':'mic','失败');out('error',e.name+' · '+e.message)}}
+}
+</script></html>

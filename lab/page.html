@@ -1,0 +1,20 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Voice Lab · 降噪实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b111d;color:#edf3ff;font:15px/1.7 system-ui}main{max-width:810px;margin:5vh auto;padding:20px}header,nav,.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}header{letter-spacing:2px;color:#63e7c9}a,output{color:#63e7c9}a{letter-spacing:0}h1{font-size:32px;margin:26px 0 0}p,small,label{color:#afbed3}section{background:#151f30;border:1px solid #2c3a51;border-radius:18px;padding:22px;margin:18px 0}button,select{padding:12px 16px;border:none;border-radius:10px;background:#293951;color:white;font:bold 15px system-ui;cursor:pointer}button:disabled{opacity:.45}#start{background:#63e7c9;color:#102132}input{accent-color:#63e7c9}input[type=range]{width:55%}canvas{display:block;width:100%;height:110px;margin:16px 0;background:#0c1421;border-radius:10px}b{display:block;font-size:21px;color:#fff;font-variant-numeric:tabular-nums}#state{color:#f4cc83;overflow-wrap:anywhere}summary{cursor:pointer}#legend{color:#8db6ff}
+</style>
+<main><header>VOICE LAB　/　05<a href="/">混合通话测试 ↗</a></header>
+<h1>麦克风降噪实验室</h1><p>本机推理 · 单声道 48 kHz · 音频仅在当前页面处理</p>
+<section><nav><select id=model aria-label="降噪模型"><option value=rn>RNNoise v0.2</option><option value=gt>GTCRN</option><option value=dp>DPDFNet Baseline</option><option value=raw>原始麦克风</option></select>
+<select id=backend aria-label="推理后端" disabled><option value="1">WASM · 1 线程</option><option value="2">WASM · 2 线程</option><option value="4">WASM · 4 线程</option><option value="gpu">WebGPU + WASM</option></select>
+<button id=start>开始检测</button><button id=stop disabled>停止</button></nav>
+<p id=state>GTCRN 和 DPDFNet 可切换后端。RNNoise 固定单线程。首次使用会从本机部署的服务加载模型。</p>
+<div class=row><label for=mix>降噪强度</label><input id=mix type=range value=100><output id=percent>100%</output></div>
+<canvas width=900 height=146></canvas>
+<div class=row><span id=legend>● 原始输入　<output>● 处理输出</output></span><label><input type=checkbox id=listen> 戴耳机后开启监听</label></div>
+</section>
+<section><div class=row><small>平均 RTF<b id=rtf>—</b></small><small>P95 / 10 ms 块<b id=p95>—</b></small><small>待处理<b id=queue>—</b></small><small>缓冲异常<b id=drop>—</b></small></div>
+<p id=detail>RTF 小于 1 表示平均处理速度跟得上输入。也要检查缓冲异常和实际听感。</p>
+<button id=before disabled>试听原声</button> <button id=after disabled>试听降噪</button> <button id=save disabled>导出指标</button>
+<p>停止后可反复对比本次开头最多 15 秒。再次开始或关闭网页会清除样本。指标文件不含音频。</p></section>
+<details><summary>测试方式和采样率</summary><p>戴耳机，在风扇、键盘声中正常说话，再停顿几秒。调到 0% 可听对齐后的原声。更换模型需停止后重开。申请关闭浏览器降噪、增益及回声消除。</p>
+<p>RNNoise 使用 48 kHz。另两个引擎按 LocalAudio 路径从 48 kHz 转为 16 kHz，处理后再转回 48 kHz。RTF 统计 Worker 内计算时间，包含重采样，不含初始化、排队与声卡延迟。缓冲异常累计欠载、溢出次数。</p></details></main><script src="ui.js"></script></html>

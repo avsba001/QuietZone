@@ -1,0 +1,1 @@
+python -m ziglang cc -target wasm32-wasi -mexec-model=reactor -O3 -DNDEBUG -DRNNOISE_BUILD -Isrc -Iinclude -Wl,--export=init -Wl,--export=run wrap.c src/{denoise,rnn,pitch,kiss_fft,celt_lpc,nnet,nnet_default,parse_lpcnet_weights,rnnoise_data,rnnoise_tables}.c -o rn.wasm

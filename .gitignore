@@ -7,3 +7,8 @@ private/
 node_modules/
 *.zip
 .DS_Store
+lab/*.wasm
+lab/*.onnx
+lab/ort*.js
+lab/ort*.mjs
+lab/livekit.js
