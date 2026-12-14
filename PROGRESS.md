@@ -1,5 +1,11 @@
 # 验证进度 · 2026-12-14
 
+## 第一阶段修订 · 2026-12-14
+
+桌面无偏好时启用 DPDFNet 和 P2P，保留已保存的选择。成功加入后记住昵称。图片开关同时控制文件、聊天区粘贴和拖入。直连时保留 SFU 接收器并暂停转发和播放，断开后恢复两者。
+
+本机 Go 测试、npm ci、构建、tests/check.sh、tests/channels.mjs、tests/wasm.cjs 通过。Windows 清理 SQLite 时曾占用，等待进程退出后通过。使用现有模型，核对 SHA256SUMS，未重编模型。Windows LiveKit 1.14.0 与双 Chromium 合成麦克风分别运行 tests/media.mjs 的 QUIETZONE_TEST_DEFAULTS、QUIETZONE_TEST_MODERATION、QUIETZONE_TEST_DENOISE 三种模式（各自置 1）通过。默认配置双方轮流关闭直连，两轮恢复后仅 SFU 播放，接收器 RTP 分别增加 21/19 和 23/12 包。未部署，真实代理中断、跨网听感及长时稳定性待验证。
+
 ## 开发顺序交接
 
 [HANDOFF.md](HANDOFF.md#阶段性开发顺序) 已记录六阶段计划。第一阶段已发布，第二阶段为频道密码、授权记忆和子频道继承。本次仅更新文档，未开始第二阶段开发。

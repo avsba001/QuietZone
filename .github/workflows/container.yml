@@ -39,6 +39,7 @@ jobs:
           echo 'd83737022884aa4ec401377529c2a6a4a68ddc1ea29ed2b266172057c3081a88  /tmp/livekit.tgz' | sha256sum -c -
           tar xzf /tmp/livekit.tgz -C /tmp livekit-server
           LIVEKIT_BIN=/tmp/livekit-server QUIETZONE_TEST_MODERATION=1 node tests/media.mjs
+          LIVEKIT_BIN=/tmp/livekit-server QUIETZONE_TEST_DEFAULTS=1 node tests/media.mjs
   test:
     runs-on: ubuntu-latest
     steps:

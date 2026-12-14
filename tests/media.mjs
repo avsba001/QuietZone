@@ -27,8 +27,23 @@ const packets=p=>p.evaluate(async()=>{
   }
   return n
 })
+async function checkReceiver(p,kind){
+  const count=()=>p.evaluate(async kind=>{
+    const active=Array.from(document.querySelectorAll('audio[data-qz-voice]')).filter(a=>!a.paused&&!a.muted&&a.volume>0&&a.readyState>=2)
+    if(active.length!==1||active[0].dataset.qzVoice!==kind)return -1
+    const track=active[0].srcObject.getAudioTracks()[0]
+    const receiver=window.connections.flatMap(c=>c.getReceivers()).find(r=>r.track===track)
+    if(!receiver||track.muted)return -1
+    for(const stat of (await receiver.getStats()).values())if(stat.type==='inbound-rtp')return stat.packetsReceived
+    return -1
+  },kind)
+  await expect.poll(count,{timeout:15000}).toBeGreaterThan(0)
+  const initial=await count()
+  await expect.poll(count,{timeout:10000}).toBeGreaterThan(initial+10)
+  console.log(kind==='true'?'SFU':'P2P','playing receiver RTP delta',await count()-initial)
+}
 async function audible(p){
-  await expect(p.locator('audio[data-qz-voice]')).toHaveCount(1,{timeout:12000})
+  await expect.poll(()=>p.evaluate(()=>Array.from(document.querySelectorAll('audio[data-qz-voice]')).filter(a=>!a.paused&&!a.muted).length),{timeout:12000}).toBe(1)
   const before=await packets(p)
   await expect.poll(()=>packets(p),{timeout:10000}).toBeGreaterThan(before+10)
   console.log('Inbound audio RTP delta:',await packets(p)-before)
@@ -49,13 +64,14 @@ try {
   }
   for(const p of [owner,guest]){
     p.setDefaultTimeout(7000)
-    await p.addInitScript(()=>{
+    await p.addInitScript(defaults=>{
+      if(!defaults)localStorage.setItem('quietzone.settings.v1',JSON.stringify({direct:false,model:'off'}))
       window.connections=[]; window.captures=0
       window.rawTracks=[]; window.audioOptions=[]
       const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
       navigator.mediaDevices.getUserMedia=async opts=>{if(opts.audio){window.captures++;window.audioOptions.push(opts.audio)};const stream=await gum(opts);window.rawTracks.push(...stream.getAudioTracks());return stream}
       window.RTCPeerConnection=class extends RTCPeerConnection{constructor(...args){super(...args);window.connections.push(this)}}
-    })
+    },process.env.QUIETZONE_TEST_DEFAULTS==='1')
     await p.goto('http://127.0.0.1:19445/')
     await p.getByLabel('昵称').fill(p===owner?'Owner':'Guest')
     if(p===owner)await p.locator('input[type=password]').fill(admin)
@@ -64,7 +80,23 @@ try {
     await connected(p)
   }
   await Promise.all([audible(owner),audible(guest)])
-  if(process.env.QUIETZONE_TEST_MODERATION==='1'){
+  if(process.env.QUIETZONE_TEST_DEFAULTS==='1'){
+    for(const p of [owner,guest])await expect(p.locator('footer')).toContainText('AI 降噪已启用')
+    for(const closer of [guest,owner]){
+      for(const p of [owner,guest])await checkReceiver(p,'direct')
+      await closer.evaluate(()=>{
+        const track=document.querySelector('audio[data-qz-voice="direct"]').srcObject.getAudioTracks()[0]
+        window.connections.find(c=>c.getReceivers().some(r=>r.track===track)).close()
+      })
+      for(const p of [owner,guest])await checkReceiver(p,'true')
+      if(closer===guest){
+        await button(guest,'设置').click()
+        await guest.getByLabel('允许 P2P 直连').uncheck()
+        await guest.getByLabel('允许 P2P 直连').check()
+        await button(guest,'完成').click()
+      }
+    }
+  }else if(process.env.QUIETZONE_TEST_MODERATION==='1'){
     const member=owner.locator('.tree-member').filter({hasText:'Guest'})
     await member.click()
     for(const direct of [false,true]){
@@ -183,7 +215,7 @@ try {
   async function route(kind){
     for (const p of [owner,guest]){
       await expect(p.locator(`audio[data-qz-voice="${kind}"]`)).toHaveCount(1,{timeout:12000})
-      await expect(p.locator('audio[data-qz-voice]')).toHaveCount(1)
+      await expect.poll(()=>p.evaluate(()=>Array.from(document.querySelectorAll('audio[data-qz-voice]')).filter(a=>!a.paused&&!a.muted&&a.volume>0&&a.readyState>=2).map(a=>a.dataset.qzVoice)),{timeout:12000}).toEqual([kind])
       const n=await packets(p)
       await expect.poll(()=>packets(p)).toBeGreaterThan(n+5)
     }
