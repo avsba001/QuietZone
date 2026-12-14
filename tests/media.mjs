@@ -38,6 +38,15 @@ try {
   await start(exe,['-listen','127.0.0.1:19445','-db',':memory:'],19445,env)
   browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required']})
   const owner=await browser.newPage(), guest=await browser.newPage()
+  let auth='',freeze=false,latest,deliver
+  guest.on('request',r=>{if(r.url().endsWith('/api/tree')&&r.headers().authorization)auth=r.headers().authorization})
+  if(process.env.QUIETZONE_TEST_MODERATION!=='1'){
+    await guest.routeWebSocket('**/api/events',client=>{
+      const server=client.connectToServer()
+      deliver=()=>client.send(latest)
+      server.onMessage(message=>{latest=message;if(!freeze)deliver()})
+    })
+  }
   for(const p of [owner,guest]){
     p.setDefaultTimeout(7000)
     await p.addInitScript(()=>{
@@ -96,7 +105,7 @@ try {
     await button(guest,'静音').click()
     const count=await captures(guest)
     await button(guest,'断开语音').click()
-    await guest.waitForResponse(r=>r.url().endsWith('/api/tree'))
+    await guest.waitForTimeout(1600)
     await expect(button(guest,'连接语音')).toBeVisible()
     await guest.locator('.tree-name').filter({hasText:'讨论室'}).dblclick()
     await expect(guest.locator('footer strong')).toHaveText('讨论室')
@@ -264,9 +273,9 @@ try {
   await button(guest,'取消静音').click()
   await audible(owner)
   // Keep the guest on a stale snapshot so the channel watcher cannot disconnect it.
-  const frozen=await guest.waitForResponse(r=>r.url().endsWith('/api/tree'))
-  const state=await frozen.json()
-  const headers={Authorization:frozen.request().headers().authorization}
+  freeze=true
+  const headers={Authorization:auth}
+  const state=await (await guest.request.get('http://127.0.0.1:19445/api/tree',{headers})).json()
   const old=await guest.request.post('http://127.0.0.1:19445/api/voice',{headers,data:{channel:1}})
   const {token}=await old.json()
   await guest.route('**/api/tree',r=>r.fulfill({json:state}))
@@ -280,6 +289,7 @@ try {
   expect(stale.status()).toBe(401)
   console.log('Stale roster: SFU removal and token rejection passed')
   await guest.unroute('**/api/tree')
+  freeze=false;deliver()
   await expect(guest.locator('footer strong')).toHaveText('讨论室')
   await connected(guest)
   await button(guest,'断开语音').click()

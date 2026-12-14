@@ -87,12 +87,7 @@ func (a *app) expireSessions() {
 	defer tick.Stop()
 	for now := range tick.C {
 		a.Lock()
-		for k, s := range a.sessions {
-			if now.Sub(s.seen) > 45*time.Second {
-				a.revoke(s)
-				delete(a.sessions, k)
-			}
-		}
+		a.expire(now)
 		a.Unlock()
 	}
 }

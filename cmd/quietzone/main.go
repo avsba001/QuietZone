@@ -40,6 +40,8 @@ type member struct {
 
 type session struct {
 	lastChat      time.Time
+	live          *liveSocket
+	epoch         uint64
 	direct        *directSocket
 	mobile        bool
 	voiceRevision uint64
@@ -48,12 +50,13 @@ type session struct {
 }
 
 type app struct {
-	pin    string
-	chat   map[int][]chatMessage
-	chatID uint64
-	db     *sql.DB
-	nextID int
-	media  *mediaConfig
+	pin      string
+	images   bool
+	revision uint64
+	chatID   uint64
+	db       *sql.DB
+	nextID   int
+	media    *mediaConfig
 	sync.Mutex
 	channels []channel
 	sessions map[string]*session
@@ -84,6 +87,12 @@ func setup(db *sql.DB, admin string) (*app, error) {
 		return nil, err
 	}
 	a.db = db
+	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_settings(id INTEGER PRIMARY KEY, images INTEGER NOT NULL); INSERT OR IGNORE INTO chat_settings VALUES(1,0)"); err != nil {
+		return nil, err
+	}
+	if err := db.QueryRow("SELECT images FROM chat_settings WHERE id=1").Scan(&a.images); err != nil {
+		return nil, err
+	}
 	if err := a.loadTree(); err != nil {
 		return nil, err
 	}
@@ -106,7 +115,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		Inherit                      bool
 		Name, Password, Member, Pref string
 		Action                       string
-		Text                         string
+		Images                       *bool
 		Channel                      int
 	}
 	if !isRead {
@@ -122,12 +131,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	a.Lock()
 	defer a.Unlock()
 	now := time.Now()
-	for key, s := range a.sessions {
-		if now.Sub(s.seen) > 45*time.Second {
-			a.revoke(s)
-			delete(a.sessions, key)
-		}
-	}
+	a.expire(now)
 	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	self := a.sessions[key]
 	if self != nil {
@@ -227,8 +231,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if self != nil {
-			a.revoke(self)
-			delete(a.sessions, key)
+			a.removeSession(key, self)
 		}
 		key = randomID()
 		self = &session{member: member{ID: randomID(), Name: string(name), Channel: 1, Admin: admin}, seen: now}
@@ -239,21 +242,32 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.sessions[key] = self
+		a.notify()
 		json.NewEncoder(w).Encode(map[string]string{"token": key})
 		return
 	case "/api/tree":
-	case "/api/chat":
-		if !a.postChat(w, self, input.Channel, input.Text, now) {
+	case "/api/images":
+		if self == nil || !self.Admin {
+			http.Error(w, "需要管理员权限", 403)
 			return
 		}
+		if input.Images == nil {
+			http.Error(w, "缺少开关值", 400)
+			return
+		}
+		if _, err := a.db.Exec("UPDATE chat_settings SET images=? WHERE id=1", *input.Images); err != nil {
+			http.Error(w, "保存失败", 500)
+			return
+		}
+		a.images = *input.Images
 	case "/api/switch", "/api/move", "/api/leave":
 		if self == nil {
 			http.Error(w, "请先加入", 401)
 			return
 		}
 		if r.URL.Path == "/api/leave" {
-			a.revoke(self)
-			delete(a.sessions, key)
+			a.removeSession(key, self)
+			a.notify()
 			w.WriteHeader(204)
 			return
 		}
@@ -289,34 +303,17 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		if target.Channel != input.Channel {
 			a.revoke(target)
 			target.Channel = input.Channel
+			target.epoch++
 			target.voiceRevision++
 		}
 	default:
 		http.NotFound(w, r)
 		return
 	}
-	members := make([]member, 0, len(a.sessions))
-	for _, s := range a.sessions {
-		m := s.member
-		if self == nil {
-			m.Pref = ""
-		}
-		members = append(members, m)
+	if !isRead {
+		a.notify()
 	}
-	var me string
-	var chat []chatMessage
-	if self != nil {
-		me = self.ID
-		chat = a.chat[self.Channel]
-	}
-	json.NewEncoder(w).Encode(struct {
-		Channels []channel     `json:"channels"`
-		Members  []member      `json:"members"`
-		Self     string        `json:"self"`
-		MaxUsers int           `json:"maxUsers"`
-		Voice    bool          `json:"voice"`
-		Chat     []chatMessage `json:"chat,omitempty"`
-	}{a.channels, members, me, a.maxUsers, a.media != nil, chat})
+	w.Write(a.state(self))
 }
 
 const defaultMaxUsers = 10
@@ -364,11 +361,12 @@ func main() {
 	mux := http.NewServeMux()
 	registerNoise(mux)
 	labRoutes(mux)
+	mux.HandleFunc("/api/events", a.events)
+	go a.expireSessions()
 	mux.HandleFunc("/api/direct", a.directSignal)
 	if a.media != nil {
 		mux.HandleFunc("/rtc", a.signal)
 		mux.HandleFunc("/rtc/", a.signal)
-		go a.expireSessions()
 	}
 	mux.HandleFunc("/api/", a.api)
 	mux.HandleFunc("/lab/tree-ui.mjs", func(w http.ResponseWriter, r *http.Request) {

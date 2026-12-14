@@ -1,20 +1,28 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import {chatImage} from './chat'
 import {audio,gate,monitor} from './voice'
 import {denoise,type Model} from './denoise'
 import { mobile, startDirect } from './direct'
 import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, MicOff, PhoneOff, Volume2 } from 'lucide-vue-next'
-import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines, MessageSquare, Send } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines, MessageSquare, Send, ImagePlus } from 'lucide-vue-next'
 import AudioProfile from './AudioProfile.vue'
 import {publishOptions,type Profile} from './profile'
 type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
 const editor=ref<InstanceType<typeof AudioProfile>>()
 type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean;forced:boolean;moderation:number;pref?:string }
-type ChatMessage = {id:number;name:string;text:string;at:string}
-type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean; chat?: ChatMessage[] }
-const snapshot = ref<Snapshot>({ channels: [], members: [], self: '' })
+type ChatMessage = {id:number;image:string;name:string;text:string;at:string}
+type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean; revision:number;epoch?:number;images?:boolean }
+const state = ref<Snapshot>({ channels: [], members: [], self: '', revision:0 })
+const snapshot=computed<Snapshot>({
+ get:()=>state.value,
+ set:next=>{
+   if(next.self&&(!token||(state.value.self&&next.self!==state.value.self)))return
+   if(next.self!==state.value.self||next.revision>=state.value.revision)state.value=next
+ }
+})
 const collapsed = ref(new Set<number>())
 const me = computed(() => snapshot.value.members.find(m => m.id === snapshot.value.self))
 const current = computed(() => snapshot.value.channels.find(c => c.id === me.value?.channel))
@@ -41,7 +49,7 @@ const rows = computed(() => {
 })
 const nickname = ref(''), password = ref(''), selected = ref(''), destination = ref(0)
 const busy = ref(false), status = ref(''), target = computed(() => snapshot.value.members.find(m => m.id === selected.value))
-let token = '', timer: number
+let token = ''
 async function request<T>(endpoint: string, body?: object): Promise<T> {
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   if (body) headers['Content-Type'] = 'application/json'
@@ -74,12 +82,12 @@ function join() {
   if(snapshot.value.voice)try{audio()}catch{/* Allow text chat without Web Audio. */}
   return run(async () => {
     const result = await request<{ token: string }>('join', { pref: preferenceID(), name: nickname.value.trim(), password: password.value })
-    token = result.token; password.value = ''; await refresh()
+    token = result.token; password.value = ''; connectEvents(); await refresh()
   })
 }
 function change(channel: number) { if (me.value && me.value.channel !== channel) return run(async () => { snapshot.value = await request<Snapshot>('switch', { channel }) }) }
 function move() { return run(async () => { if (target.value && destination.value) snapshot.value = await request<Snapshot>('move', { member: selected.value, channel: destination.value }) }) }
-function leave() { return run(async () => { await request('leave', {}); token = ''; selected.value = ''; await refresh() }) }
+function leave() { return run(async () => { await request('leave', {}); closeEvents(); token = ''; selected.value = ''; snapshot.value={channels:[],members:[],self:'',revision:0}; await refresh() }) }
 const editing=ref(0), editError=ref('')
 function closeTools(){
   editing.value=0
@@ -110,25 +118,108 @@ async function edit(action:string,id:number){
   catch(e){editError.value=e instanceof Error?e.message:'保存失败'}
   finally{busy.value=false}
 }
-async function poll() { if (busy.value) return; await run(refresh) }
-onMounted(() => { void poll(); timer = window.setInterval(poll, 1500) })
-onUnmounted(() => window.clearInterval(timer))
 const draft=ref(''), chatError=ref(''), sendingChat=ref(false), chatLog=ref<HTMLElement>()
-const chatMessages=computed(()=>snapshot.value.chat??[])
+const chatMessages=ref<ChatMessage[]>([]), limit=ref(50), online=ref(false)
+const filePicker=ref<HTMLInputElement>(), preview=ref<HTMLDialogElement>(), picture=ref('')
 const formatChatTime=new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit'})
-watch(()=>[me.value?.id,me.value?.channel].join(':'),()=>{draft.value='';chatError.value=''}, {flush:'sync'})
-watch(()=>[current.value?.id,chatMessages.value.at(-1)?.id].join(':'),()=>{
-  if(chatLog.value)chatLog.value.scrollTop=chatLog.value.scrollHeight
+let socket:WebSocket|undefined, retry=0, delay=800, entryRevision=0
+try{
+ const saved=Number(localStorage.getItem('quietzone.chatLimit'))
+ if([10,25,50,100,200].includes(saved))limit.value=saved
+}catch{}
+function trimMessages(){
+ const list=chatMessages.value
+ let bytes=0
+ for(let i=list.length-1;i>=0;i--){
+   bytes+=list[i].image.length
+   if(list.length-i>limit.value||bytes>16*1024*1024){list.splice(0,i+1);break}
+ }
+}
+watch(limit,()=>{
+ trimMessages()
+ try{localStorage.setItem('quietzone.chatLimit',String(limit.value))}catch{}
+})
+watch(()=>[me.value?.id,snapshot.value.epoch].join(':'),()=>{
+ entryRevision=snapshot.value.revision
+ chatMessages.value=[];draft.value='';chatError.value='';sendingChat.value=false
+ preview.value?.close();picture.value=''
+},{flush:'sync'})
+watch(()=>chatMessages.value.at(-1)?.id,()=>{
+ if(chatLog.value)chatLog.value.scrollTop=chatLog.value.scrollHeight
 },{flush:'post'})
-async function sendChat(){
-  const sender=me.value, text=draft.value.trim()
-  if(!sender||!text||busy.value||sendingChat.value)return
-  sendingChat.value=true;busy.value=true;chatError.value=''
-  try{
-    snapshot.value=await request<Snapshot>('chat',{channel:sender.channel,text})
-    draft.value=''
-  }catch(e){chatError.value=e instanceof Error?e.message:'发送失败'}
-  finally{busy.value=false;sendingChat.value=false}
+
+function closeEvents(){
+ window.clearTimeout(retry)
+ const old=socket
+ socket=undefined;online.value=false;sendingChat.value=false
+ old?.close()
+}
+function connectEvents(){
+ closeEvents()
+ if(!token)return
+ const ws=socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/events')
+ ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify({token}))}
+ ws.onmessage=e=>{
+   if(socket!==ws)return
+   const data=JSON.parse(e.data)
+   if(data.channels){
+     snapshot.value=data
+     delay=800;online.value=true
+   }else if(data.error){
+     chatError.value=data.error;sendingChat.value=false
+   }else if(data.channel===me.value?.channel&&data.revision>=entryRevision){
+     if(data.sender===snapshot.value.self){
+       if(data.text)draft.value=''
+       sendingChat.value=false
+     }
+     chatMessages.value.push(data)
+     trimMessages()
+   }
+ }
+ ws.onclose=e=>{
+   if(socket!==ws)return
+   if(sendingChat.value)chatError.value='连接中断，发送结果未知，未自动重发'
+   closeEvents()
+   if(e.code===4001){
+     token='';snapshot.value={channels:[],members:[],self:'',revision:0}
+     status.value='登录已过期，请重新加入'
+     void refresh().catch(()=>{})
+   }else if(token){
+     retry=window.setTimeout(connectEvents,delay)
+     delay=Math.min(delay*2,8000)
+   }
+ }
+}
+onMounted(()=>{void run(refresh)})
+onUnmounted(closeEvents)
+function sendChat(image=''){
+ const sender=me.value,text=image?'':draft.value.trim()
+ if(!sender||(!text&&!image)||sendingChat.value)return
+ if(!online.value||socket?.readyState!==WebSocket.OPEN){chatError.value='正在重连，请稍后重试';return}
+ chatError.value=''
+ sendingChat.value=true
+ socket.send(JSON.stringify({channel:sender.channel,epoch:snapshot.value.epoch,text,image}))
+}
+async function sendFile(event:Event){
+ const el=event.target as HTMLInputElement
+ const file=el.files?.[0];el.value=''
+ if(!file||sendingChat.value||!snapshot.value.images)return
+ const entry=entryRevision,ws=socket
+ sendingChat.value=true
+ try{
+   const data=await chatImage(file)
+   if(entry!==entryRevision||ws!==socket)return
+   sendingChat.value=false
+   if(snapshot.value.images)sendChat(data)
+   else chatError.value='图片聊天已关闭'
+ }catch(err){
+   if(entry===entryRevision&&ws===socket){
+     sendingChat.value=false;chatError.value=err instanceof Error?err.message:'图片处理失败'
+   }
+ }
+}
+function toggleImages(){
+ return run(async()=>{snapshot.value=await request<Snapshot>('images',{images:!snapshot.value.images})})
 }
 let room: Room | undefined
 const audioState = ref('未连接语音'), active = ref(false)
@@ -406,7 +497,7 @@ async function connectAudio() {
   }
 }
 // Only a change in our own session can impose a mute. Hold it across release
-// even if both transitions happened between two roster polls.
+// even if both transitions happened between two roster updates.
 watch(()=>[me.value?.id,me.value?.moderation,me.value?.forced] as const,
  ([id,revision,forced],[previous,prior])=>{
    if(id!==previous)muted.value=!!forced
@@ -424,8 +515,18 @@ watch([
   hangup()
   if (follow) void connectAudio()
 }, {flush:'sync'})
-onMounted(()=>window.addEventListener('pagehide',hangup))
-onUnmounted(()=>{window.removeEventListener('pagehide',hangup);hangup()})
+function exitPage(){
+ hangup()
+ closeEvents()
+ if(token){
+   void fetch('/api/leave',{method:'POST',keepalive:true,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'}).catch(()=>{})
+   token=''
+ }
+ snapshot.value={channels:[],members:[],self:'',revision:0}
+ chatMessages.value=[]
+}
+onMounted(()=>window.addEventListener('pagehide',exitPage))
+onUnmounted(()=>{window.removeEventListener('pagehide',exitPage);hangup()})
 const menu=ref<{x:number;y:number}|null>(null)
 const focusChannel=computed(()=>node.value??current.value)
 const drag=ref(0), anchor=ref(-1), zone=ref('')
@@ -542,6 +643,11 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
    <label><input type="checkbox" v-model="gain" :disabled="profile.music"> 自动增益</label>
    <label><input type="checkbox" :checked="capture.noiseSuppression" @change="suppression=!suppression" :disabled="profile.music||useModel!=='off'"> 浏览器降噪</label>
   </fieldset>
+  <fieldset><legend>频道聊天</legend>
+   <label>本页消息上限<select v-model.number="limit"><option v-for="n in [10,25,50,100,200]" :key="n" :value="n">{{n}} 条</option></select></label>
+   <small>仅本页内存保留。换频道、退出或刷新会清空，图片较多时会提前移除旧消息。</small>
+   <label v-if="me?.admin"><input type="checkbox" :checked="snapshot.images" :disabled="busy||!online" @change="toggleImages"> 允许全服图片聊天</label>
+  </fieldset>
   <fieldset><legend>连接方式</legend>
    <p v-if="mobile||profile.music||profile.stereo" class="hint">{{mobile?'移动端不加载模型':profile.music?'音乐模式不启用 AI 降噪':'双声道不启用 AI 降噪'}}</p>
    <label><input type="checkbox" v-model="allowDirect" :disabled="mobile||me?.blocked"> 允许 P2P 直连</label>
@@ -580,16 +686,23 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <p role="alert">{{editError||status}}</p>
  <section v-if="current" class="channel-chat" aria-labelledby="channel-chat-heading">
  <h2 id="channel-chat-heading"><MessageSquare/> 频道聊天 <span class="hint">· {{current.name}}</span></h2>
+ <p v-if="!online" role="status">正在重连实时服务，离线消息不会补发。若持续失败，请检查 /api/events 反向代理。</p>
+ <dialog ref="preview" class="preview" @click="preview?.close()" @close="picture=''"><img v-if="picture" :src="'data:image/jpeg;base64,'+picture" alt="图片预览"><button>关闭</button></dialog>
  <div ref="chatLog" class="chat-log" role="log" aria-label="频道消息">
  <p v-if="!chatMessages.length" class="hint">暂无消息</p>
  <article v-for="msg in chatMessages" :key="msg.id" class="chat-message">
  <div><b>{{msg.name}}</b> <time :datetime="msg.at">{{formatChatTime.format(new Date(msg.at))}}</time></div>
- <p>{{msg.text}}</p>
+ <button class="photo" v-if="msg.image" @click="picture=msg.image;preview?.showModal()"><img :src="'data:image/jpeg;base64,'+msg.image" :alt="msg.name+' 发送的图片'"></button>
+ <p v-else>{{msg.text}}</p>
  </article>
  </div>
- <form @submit.prevent="sendChat">
+ <form @submit.prevent="sendChat()">
+ <template v-if="snapshot.images">
+ <input hidden ref="filePicker" type="file" accept="image/jpeg,image/png,image/webp" @change="sendFile">
+ <button type="button" title="发送图片" aria-label="发送图片" :disabled="!online||sendingChat" @click="filePicker?.click()"><ImagePlus/></button>
+ </template>
  <input v-model="draft" aria-label="频道消息" placeholder="输入消息" maxlength="500" autocomplete="off" :readonly="sendingChat">
- <button class="primary" :disabled="!draft.trim()||sendingChat"><Send/>发送</button>
+ <button class="primary" :disabled="!online||!draft.trim()||sendingChat"><Send/>发送</button>
  </form>
  <p v-if="chatError" role="alert">{{chatError}}</p>
  </section>
@@ -624,6 +737,12 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
 .chat-log{height:clamp(120px,28dvh,340px);overflow:auto;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
 .chat-message+ .chat-message{margin-top:8px}.chat-message time{color:var(--muted);font-size:.8em}
 .chat-message p{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
-.desk .channel-chat form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:8px}
+.desk .channel-chat .photo{padding:0;height:auto;max-width:100%;overflow:hidden}
+.photo img{display:block;max-width:min(280px,100%);max-height:200px;object-fit:contain}
+.preview{background:var(--panel);color:var(--fg);border:none;border-radius:10px}
+.preview::backdrop{background:#000b}.preview img{display:block;max-width:85vw;max-height:78dvh}
+.channel-chat input[type=file]{display:none}
+.channel-chat input[aria-label]{flex:1}
+.desk .channel-chat form{display:flex;gap:8px;margin-top:8px}
 .channel-chat input{min-width:0}.channel-chat button{white-space:nowrap}
 </style>
