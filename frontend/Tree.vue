@@ -316,7 +316,17 @@ function policy(m:Member){return run(async()=>{
  snapshot.value=await request<Snapshot>('direct-policy',{member:m.id,action:m.blocked?'allow':'block'})
 })}
 function moderate(m:Member){return run(async()=>{
- snapshot.value=await request<Snapshot>('moderate',{member:m.id,action:m.forced?'release':'mute'})
+ const self=snapshot.value.self
+ if(!me.value?.admin||m.id===self)return
+ const result=await request<Snapshot>('moderate',{member:m.id,action:m.forced?'release':'mute'})
+ // The action acknowledges a peer only. Never replace local capture state from it.
+ if(snapshot.value.self!==self||result.self!==self)return
+ const peer=result.members.find(p=>p.id===m.id)
+ const row=snapshot.value.members.find(p=>p.id===m.id)
+ if(!peer||!row||peer.moderation<row.moderation)return
+ row.forced=peer.forced
+ row.moderation=peer.moderation
+ updateLevels()
 })}
 async function resumePlayback(){
  audio()
@@ -384,7 +394,7 @@ async function connectAudio() {
     if(room!==next) return
     await next.connect(location.origin.replace(/^http/,'ws'),grant.token)
     if(room!==next) { await next.disconnect(); return }
-    if(!muted.value) await publishMic(next)
+    if(!muted.value&&!me.value?.forced) await publishMic(next)
     if(room!==next) { await next.disconnect(); return }
     audioState.value='已连接语音'
     syncDirect()
@@ -392,18 +402,19 @@ async function connectAudio() {
     if(room===next) { hangup(); audioState.value='语音连接失败，请检查服务与麦克风权限' }
   }
 }
-let moderation=0
+// Only a change in our own session can impose a mute. Hold it across release
+// even if both transitions happened between two roster polls.
+watch(()=>[me.value?.id,me.value?.moderation,me.value?.forced] as const,
+ ([id,revision,forced],[previous,prior])=>{
+   if(id!==previous)muted.value=!!forced
+   else if(forced||(revision??0)>(prior??0))muted.value=true
+ },{flush:'sync'})
 watch(()=>{
-  const state=snapshot.value
-  const id=state.members.find(member=>member.id===state.self)?.channel
-  return JSON.stringify([id,me.value?.moderation,state.channels.find(c=>c.id===id)?.audio,useModel.value,capture.value])
+  const self=me.value
+  return JSON.stringify([self?.id,self?.channel,self?.moderation,current.value?.audio,useModel.value,capture.value])
 },()=>{
-  const channel=me.value?.channel
-  const follow=active.value && channel && snapshot.value.voice
+  const follow=active.value && me.value?.channel && snapshot.value.voice
   hangup()
-  if (!channel) muted.value=false
-  else if(me.value?.moderation!==moderation)muted.value=true
-  moderation=me.value?.moderation??0
   if (follow) void connectAudio()
 }, {flush:'sync'})
 onMounted(()=>window.addEventListener('pagehide',hangup))
@@ -518,6 +529,8 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
   </fieldset>
   <fieldset><legend>麦克风处理</legend>
    <label>AI 降噪<select v-model="model" :disabled="mobile||profile.music||profile.stereo"><option value="off">关闭</option><option value="rn">RNNoise</option><option value="gt">GTCRN</option><option value="dp">DPDFNet</option></select></label>
+   <small v-if="me?.forced">管理员已将你闭麦，解除后请手动开麦。</small>
+   <small v-else-if="muted&&model!=='off'">当前已静音，取消静音后启动所选降噪。</small>
    <label><input type="checkbox" v-model="echo" :disabled="profile.music"> 回声消除</label>
    <label><input type="checkbox" v-model="gain" :disabled="profile.music"> 自动增益</label>
    <label><input type="checkbox" :checked="capture.noiseSuppression" @change="suppression=!suppression" :disabled="profile.music||useModel!=='off'"> 浏览器降噪</label>

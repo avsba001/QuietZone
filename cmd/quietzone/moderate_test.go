@@ -19,6 +19,23 @@ func TestModeration(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		a.api(w, r)
+		if code == 200 {
+			var state struct {
+				Self    string
+				Members []member
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil || state.Self != "admin" || len(state.Members) != 2 {
+				t.Fatal("wrong moderator snapshot")
+			}
+			for _, m := range state.Members {
+				if m.ID == "admin" && (m.Forced || m.Moderation != 0 || a.sessions["owner"].voiceRevision != 0) {
+					t.Fatal("moderator affected")
+				}
+				if m.ID == "guest" && m.Forced != (action == "mute") {
+					t.Fatal("wrong target")
+				}
+			}
+		}
 		if w.Code != code {
 			t.Fatal(w.Code, w.Body.String())
 		}

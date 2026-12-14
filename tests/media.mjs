@@ -55,6 +55,45 @@ try {
     await connected(p)
   }
   await Promise.all([audible(owner),audible(guest)])
+  if(process.env.QUIETZONE_TEST_MODERATION==='1'){
+    const member=owner.locator('.tree-member').filter({hasText:'Guest'})
+    await member.click()
+    for(const direct of [false,true]){
+      if(direct){
+        for(const page of [owner,guest]){
+          await button(page,'设置').click()
+          await page.getByLabel('允许 P2P 直连').check()
+          await button(page,'完成').click()
+        }
+        await expect(owner.locator('audio[data-qz-voice="direct"]')).toHaveCount(1,{timeout:15000})
+      }
+      const before=await captures(owner)
+      const prior=await captures(guest)
+      await button(owner,'强制闭麦').click()
+      await expect(button(guest,'管理员已闭麦')).toBeDisabled({timeout:15000})
+      await connected(guest)
+      await expect(button(owner,'静音')).toBeEnabled()
+      await expect(owner.locator('audio[data-qz-voice]')).toHaveCount(0)
+      await expect.poll(()=>guest.evaluate(()=>window.rawTracks.every(t=>t.readyState==='ended'))).toBe(true)
+      await audible(guest)
+      expect(await captures(owner)).toBe(before)
+      if(!direct){
+        await button(owner,'设置').click()
+        await owner.getByLabel('AI 降噪').selectOption('rn')
+        await button(owner,'完成').click()
+      }
+      await expect(owner.locator('footer')).toContainText('AI 降噪已启用',{timeout:20000})
+      await audible(guest)
+      await button(owner,'解除闭麦').click()
+      await expect(button(guest,'取消静音')).toBeEnabled({timeout:15000})
+      expect(await captures(guest)).toBe(prior)
+      await expect(button(owner,'静音')).toBeEnabled()
+      await expect(owner.locator('footer')).toContainText('AI 降噪已启用')
+      await button(guest,'取消静音').click()
+      await audible(owner)
+      console.log('Moderator capture and RNNoise passed:',direct?'P2P':'SFU')
+    }
+  }else{
   await owner.evaluate(()=>{
     const play=HTMLMediaElement.prototype.play
     HTMLMediaElement.prototype.play=function(){
@@ -238,6 +277,7 @@ try {
   await expect(guest.locator('footer strong')).toHaveText('大厅')
   await expect(guest.locator('footer')).toContainText('未连接语音')
   console.log('Media workflow passed')
+  }
 } finally {
   for(const proc of children.reverse())proc.kill()
   await browser?.close()

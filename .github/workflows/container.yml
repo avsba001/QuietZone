@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   channels:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -27,6 +28,17 @@ jobs:
       - run: bash tests/check.sh
       - run: npx playwright install --with-deps chromium --only-shell
       - run: node tests/channels.mjs
+      - uses: actions/download-artifact@v7
+        with:
+          name: web-assets
+          path: lab/
+      - name: Test moderator audio and RNNoise on SFU and P2P
+        timeout-minutes: 4
+        run: |
+          curl --retry 3 -fsSL https://github.com/livekit/livekit/releases/download/v1.9.9/livekit_1.9.9_linux_amd64.tar.gz -o /tmp/livekit.tgz
+          echo 'd83737022884aa4ec401377529c2a6a4a68ddc1ea29ed2b266172057c3081a88  /tmp/livekit.tgz' | sha256sum -c -
+          tar xzf /tmp/livekit.tgz -C /tmp livekit-server
+          LIVEKIT_BIN=/tmp/livekit-server QUIETZONE_TEST_MODERATION=1 node tests/media.mjs
   test:
     runs-on: ubuntu-latest
     steps:
