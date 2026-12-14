@@ -44,7 +44,7 @@ func TestDeployPIN(t *testing.T) {
 		pin    string
 		status int
 	}{{"", 403}, {"wrong", 403}, {"member", 200}, {"manager", 200}} {
-		r := httptest.NewRequest("POST", "/api/join", strings.NewReader(`{"password":"`+v.pin+`"}`))
+		r := httptest.NewRequest("POST", "/api/join", strings.NewReader(`{"name":"member","password":"`+v.pin+`"}`))
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		a.api(w, r)

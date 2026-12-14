@@ -68,9 +68,12 @@ function preferenceID(){
  }catch{}
  return id
 }
+const validNickname=computed(()=>/[^\s\p{Cc}\p{Cf}\p{M}\u2800\u3164]/u.test(nickname.value))
 function join() {
+  if(!validNickname.value)return
+  if(snapshot.value.voice)try{audio()}catch{/* Allow text chat without Web Audio. */}
   return run(async () => {
-    const result = await request<{ token: string }>('join', { pref: preferenceID(), name: nickname.value, password: password.value })
+    const result = await request<{ token: string }>('join', { pref: preferenceID(), name: nickname.value.trim(), password: password.value })
     token = result.token; password.value = ''; await refresh()
   })
 }
@@ -354,7 +357,7 @@ function hangup() {
 async function connectAudio() {
   const channel = me.value?.channel
   if (!channel || room) return
-  audio()
+  try{audio()}catch{audioState.value='浏览器无法启动音频';return}
   const next = room = new Room({audioCaptureDefaults:capture.value})
   active.value = true
   audioState.value = '正在连接语音'
@@ -409,11 +412,15 @@ watch(()=>[me.value?.id,me.value?.moderation,me.value?.forced] as const,
    if(id!==previous)muted.value=!!forced
    else if(forced||(revision??0)>(prior??0))muted.value=true
  },{flush:'sync'})
-watch(()=>{
-  const self=me.value
-  return JSON.stringify([self?.id,self?.channel,self?.moderation,current.value?.audio,useModel.value,capture.value])
-},()=>{
-  const follow=active.value && me.value?.channel && snapshot.value.voice
+// Entering a channel starts voice. A roster refresh or settings edit must
+// never undo an explicit disconnect in the same channel.
+watch([
+  ()=>me.value?.id,
+  ()=>me.value?.channel,
+  ()=>JSON.stringify([me.value?.moderation,current.value?.audio,useModel.value,capture.value])
+],([id,channel],[oldId,oldChannel])=>{
+  const entered=id!==oldId||channel!==oldChannel
+  const follow=(entered||active.value)&&channel&&snapshot.value.voice
   hangup()
   if (follow) void connectAudio()
 }, {flush:'sync'})
@@ -557,7 +564,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <div v-if="drag" class="rootzone" :class="{inside:anchor===0}" @dragover="over($event,0)" @drop.prevent="drop($event,0)">移到顶级</div>
  </aside>
  <section class="details" @scroll="dismiss">
- <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24"></label><label>服务器或管理员口令（未设置可留空）<input type="password" v-model="password"></label><button class="primary">加入</button></form></template>
+ <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24" required placeholder="请输入昵称"></label><label>服务器或管理员口令（未设置可留空）<input type="password" v-model="password"></label><small v-if="snapshot.voice">加入后自动连接语音，首次使用请允许麦克风权限。</small><button class="primary" :disabled="busy||!validNickname">加入</button></form></template>
  <template v-else-if="target"><span class="label">成员详情</span><h1>{{target.name}}</h1><p>{{target.admin?'管理员':'访客'}} · {{snapshot.channels.find(c=>c.id===target?.channel)?.name}}</p>
  <p v-if="target.id!==me.id&&target.channel===me.channel&&active">{{routes.has(target.id)?'P2P 直连':'SFU 优先或等待音轨'}}</p>
  <label v-if="target.id!==me.id" class="peer-volume">成员音量 {{volume(target)}}%<input type="range" min="0" max="200" :value="volume(target)" @input="adjust(target,$event)"></label>

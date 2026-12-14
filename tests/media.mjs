@@ -51,7 +51,7 @@ try {
     await p.getByLabel('昵称').fill(p===owner?'Owner':'Guest')
     if(p===owner)await p.locator('input[type=password]').fill(admin)
     await button(p,'加入').click()
-    await button(p,'连接语音').click()
+    // Joining must start voice without a second click.
     await connected(p)
   }
   await Promise.all([audible(owner),audible(guest)])
@@ -93,6 +93,17 @@ try {
       await audible(owner)
       console.log('Moderator capture and RNNoise passed:',direct?'P2P':'SFU')
     }
+    await button(guest,'静音').click()
+    const count=await captures(guest)
+    await button(guest,'断开语音').click()
+    await guest.waitForResponse(r=>r.url().endsWith('/api/tree'))
+    await expect(button(guest,'连接语音')).toBeVisible()
+    await guest.locator('.tree-name').filter({hasText:'讨论室'}).dblclick()
+    await expect(guest.locator('footer strong')).toHaveText('讨论室')
+    await connected(guest)
+    await expect(button(guest,'取消静音')).toBeEnabled()
+    expect(await captures(guest)).toBe(count)
+    console.log('Automatic voice on login and channel changes with mute retained')
   }else{
   await owner.evaluate(()=>{
     const play=HTMLMediaElement.prototype.play
@@ -270,12 +281,11 @@ try {
   console.log('Stale roster: SFU removal and token rejection passed')
   await guest.unroute('**/api/tree')
   await expect(guest.locator('footer strong')).toHaveText('讨论室')
-  await button(guest,'连接语音').click()
   await connected(guest)
   await button(guest,'断开语音').click()
   await guest.locator('.tree-name').filter({hasText:'大厅'}).dblclick()
   await expect(guest.locator('footer strong')).toHaveText('大厅')
-  await expect(guest.locator('footer')).toContainText('未连接语音')
+  await connected(guest)
   console.log('Media workflow passed')
   }
 } finally {

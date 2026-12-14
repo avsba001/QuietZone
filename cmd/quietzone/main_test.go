@@ -33,13 +33,19 @@ func TestChannelWorkflow(t *testing.T) {
 	}
 	join := func(password string) string {
 		var result struct{ Token string }
-		body, _ := json.Marshal(map[string]string{"password": password})
+		body, _ := json.Marshal(map[string]string{"password": password, "name": "  成员  "})
 		if err := json.Unmarshal([]byte(call("join", "", string(body), 200)), &result); err != nil {
 			t.Fatal(err)
 		}
 		return result.Token
 	}
+	for _, body := range []string{`{}`, `{"name":""}`, `{"name":"  \t　"}`, `{"name":"\u200b\ufeff"}`} {
+		call("join", "", body, 400)
+	}
 	guest, admin := join(""), join(a.admin)
+	if a.sessions[guest].Name != "成员" {
+		t.Fatal("nickname whitespace retained")
+	}
 	call("audio", guest, `{"channel":1,"audio":{"kbps":64}}`, 403)
 	call("audio", admin, `{"channel":1,"audio":{"kbps":64}}`, 200)
 	old, _ := a.binding(guest)
@@ -76,7 +82,7 @@ func TestChannelWorkflow(t *testing.T) {
 	for i := 2; i < 10; i++ {
 		join("")
 	}
-	call("join", "", "{}", 409)
+	call("join", "", `{"name":"full"}`, 409)
 	a.sessions[guest].seen = time.Now().Add(-time.Minute)
 	join("")
 	call("move", admin, move, 404)

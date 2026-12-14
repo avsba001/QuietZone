@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -215,8 +216,11 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		if len(name) > 24 {
 			name = name[:24]
 		}
-		if len(name) == 0 {
-			name = []rune("访客")
+		if strings.IndexFunc(string(name), func(r rune) bool {
+			return !unicode.IsSpace(r) && !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r) && !unicode.IsMark(r) && r != '\u2800' && r != '\u3164'
+		}) < 0 {
+			http.Error(w, "请输入昵称", 400)
+			return
 		}
 		if self == nil && len(a.sessions) >= a.maxUsers {
 			http.Error(w, "房间已满", 409)
