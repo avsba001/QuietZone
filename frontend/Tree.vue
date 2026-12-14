@@ -161,6 +161,7 @@ async function publishMic(r:Room){
     const mic=chosen==='off'
       ? (await navigator.mediaDevices.getUserMedia({audio:capture.value})).getAudioTracks()[0]
       : await denoise(chosen,capture.value,controller.signal,failed)
+    refreshDevices()
     const result=await gate(mic,p.stereo,controller.signal,config,(db,open)=>{
       level.value=db
       transmitting.value=open&&(vad.value||db>-50)
@@ -206,10 +207,57 @@ try{
  if(typeof saved.input==='string')input.value=saved.input
  if(sinkAvailable&&typeof saved.output==='string')output.value=saved.output
 }catch{}
-async function listDevices(){
- try{devices.value=await navigator.mediaDevices.enumerateDevices()}catch{audioError.value='无法读取设备，请检查浏览器权限'}
+const media=navigator.mediaDevices as (MediaDevices & {selectAudioOutput?:()=>Promise<MediaDeviceInfo>})|undefined
+const requesting=ref(false),deviceMessage=ref('')
+let enumeration=0
+function choices(kind:MediaDeviceKind){
+ return devices.value.filter(d=>d.kind===kind&&d.deviceId&&d.deviceId!=='default')
 }
-function openSettings(){audioError.value='';settings.value?.showModal();void listDevices()}
+function defaultLabel(kind:MediaDeviceKind){
+ const label=devices.value.find(d=>d.kind===kind&&d.deviceId==='default')?.label
+ return label?'系统默认 · '+label:'系统默认'
+}
+async function listDevices(){
+ const version=++enumeration
+ if(!media){deviceMessage.value='无法访问音频设备，请使用 HTTPS 或 localhost 并检查浏览器支持。';return}
+ try{
+   const list=await media.enumerateDevices()
+   if(version!==enumeration)return
+   devices.value=list
+   deviceMessage.value=choices('audioinput').length&&choices('audiooutput').length
+     ?'':'浏览器仅提供部分设备。请授权麦克风，或检查站点权限和系统音频设置。'
+ }catch{if(version===enumeration)deviceMessage.value='读取设备失败，请检查浏览器权限。'}
+}
+function refreshDevices(){if(settings.value?.open&&!requesting.value)void listDevices()}
+onMounted(()=>media?.addEventListener('devicechange',refreshDevices))
+onUnmounted(()=>media?.removeEventListener('devicechange',refreshDevices))
+async function authorizeDevices(){
+ if(!media||requesting.value)return
+ requesting.value=true
+ ++enumeration
+ let stream:MediaStream|undefined
+ try{
+   stream=await media.getUserMedia({audio:true})
+   await listDevices()
+ }catch(e){
+   deviceMessage.value=e instanceof DOMException&&e.name==='NotAllowedError'
+     ?'麦克风权限被拒绝，请在地址栏的站点设置中允许麦克风。'
+     :'无法打开麦克风，请检查系统权限、设备连接和占用情况。'
+ }finally{
+   stream?.getTracks().forEach(t=>t.stop())
+   requesting.value=false
+ }
+}
+async function pickOutput(){
+ if(!media?.selectAudioOutput)return
+ try{
+   const chosen=await media.selectAudioOutput()
+   await listDevices()
+   if(!choices('audiooutput').some(d=>d.deviceId===chosen.deviceId))devices.value.push(chosen)
+   output.value=chosen.deviceId
+ }catch{deviceMessage.value='未选择扬声器，请检查音频输出权限。'}
+}
+function openSettings(){audioError.value='';settings.value?.showModal();refreshDevices()}
 const volumes=ref(new Map<string,number>())
 function volume(m:Member){
  const id=m.pref||m.id
@@ -446,10 +494,14 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <dialog ref="settings" class="preferences" aria-labelledby="settings-title">
   <div class="section-heading"><h2 id="settings-title">设置</h2><button @click="settings?.close()">完成</button></div>
   <fieldset><legend>语音设备</legend>
-   <label>麦克风<select v-model="input"><option value="">系统默认</option><option v-for="(d,i) in devices.filter(d=>d.kind==='audioinput'&&d.deviceId&&d.deviceId!=='default')" :key="d.deviceId" :value="d.deviceId">{{d.label||`麦克风 ${i+1}`}}</option></select></label>
-   <label>扬声器<select v-model="output" :disabled="!sinkAvailable"><option value="">系统默认</option><option v-for="(d,i) in devices.filter(d=>d.kind==='audiooutput'&&d.deviceId&&d.deviceId!=='default')" :key="d.deviceId" :value="d.deviceId">{{d.label||`扬声器 ${i+1}`}}</option></select></label>
+   <label>麦克风<select v-model="input"><option value="">{{defaultLabel('audioinput')}}</option><option v-if="input&&!choices('audioinput').some(d=>d.deviceId===input)" :value="input" disabled>已保存设备不可见</option><option v-for="(d,i) in choices('audioinput')" :key="d.deviceId" :value="d.deviceId">{{d.label||`麦克风 ${i+1}`}}</option></select></label>
+   <label>扬声器<select v-model="output" :disabled="!sinkAvailable"><option value="">{{defaultLabel('audiooutput')}}</option><option v-if="output&&!choices('audiooutput').some(d=>d.deviceId===output)" :value="output" disabled>已保存设备不可见</option><option v-for="(d,i) in choices('audiooutput')" :key="d.deviceId" :value="d.deviceId">{{d.label||`扬声器 ${i+1}`}}</option></select></label>
    <label>播放音量 {{outputVolume}}%<input type="range" min="0" max="100" v-model.number="outputVolume"></label>
-   <p class="hint">设备列表不完整时，请先连接语音授权麦克风，再打开设置。</p>
+   <button type="button" :disabled="!media||requesting" @click="authorizeDevices">{{requesting?'正在读取…':'授权麦克风并刷新设备'}}</button>
+   <button v-if="sinkAvailable&&media?.selectAudioOutput" type="button" @click="pickOutput">选择其他扬声器</button>
+   <p class="hint">授权时短暂打开麦克风，读取设备后立即释放，不发送声音。</p>
+   <p v-if="!sinkAvailable" class="hint">该浏览器不支持切换扬声器，请在系统中选择输出设备。</p>
+   <p v-if="deviceMessage" role="status">{{deviceMessage}}</p>
   </fieldset>
   <fieldset><legend>发言模式</legend>
    <label>发言方式<select v-model="vad"><option :value="false">自由麦</option><option :value="true">语音检测</option></select></label>

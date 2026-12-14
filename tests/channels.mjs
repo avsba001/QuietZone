@@ -165,6 +165,44 @@ try {
   expect(await guest.evaluate(()=>window.cleanup())).toEqual([.35,'ended','ended',false])
   await guest.getByText('完成',{exact:true}).click()
   await expect(guest.locator('h1')).toHaveText('连接服务器')
+  await guest.evaluate(()=>{
+    const media=navigator.mediaDevices
+    let allowed=false
+    window.stops=0
+    window.plugged=false
+    media.enumerateDevices=async()=>allowed?[
+      {kind:'audioinput',deviceId:'default',label:'USB Mic'},
+      {kind:'audioinput',deviceId:'mic1',label:'USB Mic'},
+      {kind:'audiooutput',deviceId:'out1',label:'Speakers'},
+      ...(window.plugged?[{kind:'audiooutput',deviceId:'out2',label:'USB Headset'}]:[])
+    ]:[{kind:'audioinput',deviceId:'',label:''}]
+    media.getUserMedia=async()=>{
+      if(window.deny)throw new DOMException('denied','NotAllowedError')
+      allowed=true
+      return {getTracks:()=>[{stop:()=>window.stops++}]}
+    }
+  })
+  await guest.getByRole('button',{name:'设置'}).click()
+  const mic=guest.locator('.preferences fieldset').first().locator('select').first()
+  const speaker=guest.locator('.preferences fieldset').first().locator('select').last()
+  await expect(mic.locator('option')).toHaveCount(1)
+  const authorize=guest.getByText('授权麦克风并刷新设备',{exact:true})
+  await authorize.click()
+  await expect(mic.locator('option')).toHaveText(['系统默认 · USB Mic','USB Mic'])
+  await expect(speaker.locator('option')).toHaveText(['系统默认','Speakers'])
+  expect(await guest.evaluate(()=>window.stops)).toBe(1)
+  await guest.evaluate(()=>{
+    window.plugged=true
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'))
+  })
+  await expect(speaker.locator('option').last()).toHaveText('USB Headset')
+  await speaker.selectOption('out2')
+  await mic.selectOption('mic1')
+  await guest.evaluate(()=>window.deny=true)
+  await authorize.click()
+  await expect(guest.getByText(/麦克风权限被拒绝/)).toBeVisible()
+  await expect(mic).toHaveValue('mic1')
+  await expect(speaker).toHaveValue('out2')
   console.log('Two-context channel workflow passed')
 } finally {
   server.kill()
