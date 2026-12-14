@@ -82,13 +82,21 @@ try {
   await Promise.all([audible(owner),audible(guest)])
   if(process.env.QUIETZONE_TEST_DEFAULTS==='1'){
     for(const p of [owner,guest])await expect(p.locator('footer')).toContainText('AI 降噪已启用')
+    const graph=owner.getByRole('region',{name:'语音连接'})
+    await expect(graph).toContainText('2 人已连接语音')
+    await expect(guest.getByRole('region',{name:'语音连接'})).toHaveCount(0)
     for(const closer of [guest,owner]){
       for(const p of [owner,guest])await checkReceiver(p,'direct')
+      await graph.getByRole('button',{name:/P2P 直连/}).click()
+      await expect(graph).toContainText('Owner 接收 Guest')
+      await expect(graph).toContainText('Guest 接收 Owner')
       await closer.evaluate(()=>{
         const track=document.querySelector('audio[data-qz-voice="direct"]').srcObject.getAudioTracks()[0]
         window.connections.find(c=>c.getReceivers().some(r=>r.track===track)).close()
       })
       for(const p of [owner,guest])await checkReceiver(p,'true')
+      await expect(graph.locator('.link.sfu')).toHaveCount(1)
+      await expect(graph.locator('.directions')).toContainText('SFU')
       if(closer===guest){
         await button(guest,'设置').click()
         await guest.getByLabel('允许 P2P 直连').uncheck()

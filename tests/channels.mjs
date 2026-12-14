@@ -38,6 +38,18 @@ try {
     await page.getByText('加入', {exact:true}).click()
     await expect(page.locator('footer strong')).toHaveText('大厅')
   }
+  for(const page of [admin,guest])await expect(page).toHaveTitle('quietzone 频道树')
+  await guest.getByRole('button',{name:'设置'}).click()
+  await expect(guest.getByRole('button',{name:'保存标题'})).toHaveCount(0)
+  await guest.getByRole('button',{name:'完成'}).click()
+  await admin.getByRole('button',{name:'设置'}).click()
+  await admin.getByRole('textbox',{name:'标题',exact:true}).fill('QuietZone <测试大厅>')
+  await admin.getByRole('button',{name:'保存标题'}).click()
+  for(const page of [admin,guest])await expect(page).toHaveTitle('QuietZone <测试大厅>')
+  await admin.getByRole('textbox',{name:'标题',exact:true}).clear()
+  await admin.getByRole('button',{name:'保存标题'}).click()
+  for(const page of [admin,guest])await expect(page).toHaveTitle('quietzone 频道树')
+  await admin.getByRole('button',{name:'完成'}).click()
   const message = '<b>频道消息测试</b>'
   const chat = page => page.getByRole('log', {name:'频道消息'})
   const draft = page => page.getByRole('textbox', {name:'频道消息'})
