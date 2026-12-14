@@ -6,7 +6,7 @@ export function audio(){
 }
 
 export async function gate(track:MediaStreamTrack, stereo:boolean, signal:AbortSignal,
-  config:()=>{vad:boolean;threshold:number}, report:(db:number,open:boolean)=>void, failed:()=>void){
+  config:()=>{micVolume:number;vad:boolean;threshold:number}, report:(db:number,open:boolean)=>void, failed:()=>void){
   if(signal.aborted){track.stop();signal.throwIfAborted()}
   const ctx=audio()
   let node:AudioWorkletNode|undefined, source:MediaStreamAudioSourceNode|undefined

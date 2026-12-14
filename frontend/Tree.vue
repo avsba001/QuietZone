@@ -134,10 +134,11 @@ const muted=ref(false)
 const model=ref<Model>('off'),noiseState=ref('')
 const useModel=computed(()=>mobile||profile.value.music||profile.value.stereo?'off':model.value)
 let processing:AbortController|undefined
+const micVolume=ref(100)
 const vad=ref(false),threshold=ref(-45),level=ref(-80), transmitting=ref(false)
 let port:MessagePort|undefined
-const config=()=>({vad:vad.value,threshold:threshold.value})
-watch([vad,threshold],()=>port?.postMessage(config()))
+const config=()=>({micVolume:micVolume.value,vad:vad.value,threshold:threshold.value})
+watch([micVolume,vad,threshold],()=>port?.postMessage(config()))
 function stopProcessing(){port=undefined;level.value=-80;transmitting.value=false;processing?.abort();processing=undefined;noiseState.value=''}
 async function stopMic(r:Room){
  const track=r.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
@@ -195,6 +196,7 @@ const sinkAvailable='setSinkId' in HTMLMediaElement.prototype
 const storageKey='quietzone.settings.v1'
 try{
  const saved=JSON.parse(localStorage.getItem(storageKey)||'{}')
+ if(Number.isInteger(saved.micVolume)&&saved.micVolume>=0&&saved.micVolume<=200)micVolume.value=saved.micVolume
  vad.value=saved.vad===true
  if(Number.isInteger(saved.threshold)&&saved.threshold>=-80&&saved.threshold<=0)threshold.value=saved.threshold
  allowDirect.value=!mobile&&saved.direct===true
@@ -295,7 +297,7 @@ async function setOutput(player:HTMLMediaElement){
  updateLevels()
  if(sinkAvailable)try{await player.setSinkId(output.value)}catch{audioError.value='播放设备不可用，请选择系统默认设备'}
 }
-watch([vad,threshold,input,output,theme,allowDirect,outputVolume,model,echo,gain,suppression],()=>{
+watch([micVolume,vad,threshold,input,output,theme,allowDirect,outputVolume,model,echo,gain,suppression],()=>{
  try{localStorage.setItem(storageKey,JSON.stringify({...config(),direct:allowDirect.value,volume:outputVolume.value,input:input.value,output:output.value,theme:theme.value,model:model.value,echo:echo.value,gain:gain.value,suppression:suppression.value}))}catch{audioError.value='浏览器不允许记住设置'}
 })
 watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('audio[data-qz-voice]').forEach(setOutput))
@@ -495,6 +497,9 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
   <div class="section-heading"><h2 id="settings-title">设置</h2><button @click="settings?.close()">完成</button></div>
   <fieldset><legend>语音设备</legend>
    <label>麦克风<select v-model="input"><option value="">{{defaultLabel('audioinput')}}</option><option v-if="input&&!choices('audioinput').some(d=>d.deviceId===input)" :value="input" disabled>已保存设备不可见</option><option v-for="(d,i) in choices('audioinput')" :key="d.deviceId" :value="d.deviceId">{{d.label||`麦克风 ${i+1}`}}</option></select></label>
+   <label>麦克风音量 {{micVolume}}%<input type="range" min="0" max="200" v-model.number="micVolume"></label>
+   <small v-if="micVolume===0">当前不传出声音，麦克风仍在采集。要停止采集，请点击静音。</small>
+   <small v-else-if="micVolume>100">放大可能产生失真，也会影响语音检测。</small>
    <label>扬声器<select v-model="output" :disabled="!sinkAvailable"><option value="">{{defaultLabel('audiooutput')}}</option><option v-if="output&&!choices('audiooutput').some(d=>d.deviceId===output)" :value="output" disabled>已保存设备不可见</option><option v-for="(d,i) in choices('audiooutput')" :key="d.deviceId" :value="d.deviceId">{{d.label||`扬声器 ${i+1}`}}</option></select></label>
    <label>播放音量 {{outputVolume}}%<input type="range" min="0" max="100" v-model.number="outputVolume"></label>
    <button type="button" :disabled="!media||requesting" @click="authorizeDevices">{{requesting?'正在读取…':'授权麦克风并刷新设备'}}</button>

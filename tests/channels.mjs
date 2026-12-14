@@ -110,12 +110,15 @@ try {
   expect((await third.request.post(url+'/api/join',{data:{}})).status()).toBe(200)
   await guest.getByRole('button',{name:'设置'}).click()
   await guest.getByLabel('外观').selectOption('light')
-  await guest.getByRole('slider').fill('35')
+  await guest.getByLabel('播放音量').fill('35')
+  await expect(guest.getByLabel('麦克风音量')).toHaveValue('100')
+  await guest.getByLabel('麦克风音量').fill('150')
   await guest.getByLabel('发言方式').selectOption({label:'语音检测'})
   await guest.getByLabel('触发阈值').fill('-33')
   await guest.reload()
   await guest.getByRole('button',{name:'设置'}).click()
   await expect(guest.getByLabel('外观')).toHaveValue('light')
+  await expect(guest.getByLabel('麦克风音量')).toHaveValue('150')
   await expect(guest.getByLabel('播放音量')).toHaveValue('35')
   await expect(guest.getByLabel('触发阈值')).toHaveValue('-33')
   const result=await guest.evaluate(async()=>{
@@ -133,6 +136,19 @@ try {
     return [.05,.15,.35,.65,.75].map(t=>Math.round(samples[t*48000]*1000))
   })
   expect(result).toEqual([0,100,20,1,0])
+  const amplified=await guest.evaluate(async()=>{
+    const ctx=new OfflineAudioContext(1,4800,48000)
+    await ctx.audioWorklet.addModule('/lab/voice-gate.js')
+    const node=new AudioWorkletNode(ctx,'voice-gate',{processorOptions:{vad:true,threshold:-12,micVolume:200}})
+    const src=ctx.createConstantSource()
+    src.offset.value=.2
+    src.offset.setValueAtTime(.8,.05)
+    src.connect(node).connect(ctx.destination)
+    src.start()
+    const samples=(await ctx.startRendering()).getChannelData(0)
+    return [Math.round(samples[1000]*100),samples[4000]]
+  })
+  expect(amplified).toEqual([40,1])
   // Exercise the same capture and playback helpers with a real-time synthetic peer.
   const code=ts.transpile(readFileSync('frontend/voice.ts','utf8'),{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022})
   await guest.route('**/test-voice.js',route=>route.fulfill({contentType:'text/javascript',body:code}))
@@ -150,6 +166,7 @@ try {
     const tap=monitor(player,on=>window.talking=on)
     tap.volume(1.6)
     await player.play()
+    window.setMic=micVolume=>result.port.postMessage({vad:false,threshold:-45,micVolume})
     window.silence=()=>result.port.postMessage({vad:true,threshold:0})
     window.cleanup=()=>{
       tap.volume(.35)
@@ -160,6 +177,10 @@ try {
     }
   })
   await expect.poll(()=>guest.evaluate(()=>window.talking&&window.level>-10&&window.openGate)).toBe(true)
+  await guest.evaluate(()=>window.setMic(0))
+  await expect.poll(()=>guest.evaluate(()=>[window.talking,window.level])).toEqual([false,-80])
+  await guest.evaluate(()=>window.setMic(50))
+  await expect.poll(()=>guest.evaluate(()=>window.talking&&window.level<=-8&&window.level>=-11)).toBe(true)
   await guest.evaluate(()=>window.silence())
   await expect.poll(()=>guest.evaluate(()=>[window.talking,window.openGate])).toEqual([false,false])
   expect(await guest.evaluate(()=>window.cleanup())).toEqual([.35,'ended','ended',false])
