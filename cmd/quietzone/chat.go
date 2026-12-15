@@ -66,7 +66,7 @@ func (a *app) state(self *session) []byte {
 		id = self.ID
 		epoch = self.epoch
 	}
-	b, _ := json.Marshal(map[string]any{"channels": a.channels, "members": members, "self": id, "voice": a.media != nil, "maxUsers": a.maxUsers, "images": a.images, "revision": a.revision, "epoch": epoch})
+	b, _ := json.Marshal(map[string]any{"channels": a.channels, "members": members, "self": id, "voice": a.media != nil, "maxUsers": a.maxUsers, "images": a.images, "title": a.title, "revision": a.revision, "epoch": epoch})
 	return b
 }
 func (a *app) notify() {

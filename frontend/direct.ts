@@ -3,7 +3,7 @@ import type { Room } from 'livekit-client'
 export const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)
 
 import type {Profile} from './profile'
-export function startDirect(room:Room, token:string, channel:number, mic:MediaStreamTrack, routes:Set<string>, setOutput:(p:HTMLMediaElement)=>Promise<void>,profile:Profile,dispose:(p:HTMLMediaElement)=>void) {
+export function startDirect(room:Room, token:string, channel:number, mic:MediaStreamTrack, routes:Set<string>, setOutput:(p:HTMLMediaElement)=>Promise<void>,profile:Profile,dispose:(p:HTMLMediaElement)=>void,syncPlayback:(peer:string)=>void,pending:Set<string>) {
   const ws = new WebSocket(location.origin.replace(/^http/,'ws')+'/api/direct')
   const edges = new Map<string,{close:()=>void; receive:(data:any)=>void}>()
   let stopped=false
@@ -13,10 +13,12 @@ export function startDirect(room:Room, token:string, channel:number, mic:MediaSt
     const pc=new RTCPeerConnection({iceServers:stun?[{urls:stun}]:[]})
     let player:HTMLAudioElement|undefined,track:MediaStreamTrack|undefined,closed=false
     const emit=(data:object)=>send({edge,data})
-    const sub=(yes:boolean)=>{
+    // Keep the SFU receiver attached across route changes. Pause forwarding per peer.
+    const forward=(yes:boolean)=>{
+      syncPlayback(peer)
       for(const participant of room.remoteParticipants.values()){
         if(participant.identity.split('-')[0]!==peer)continue
-        participant.audioTrackPublications.forEach(p=>p.setSubscribed(yes))
+        participant.audioTrackPublications.forEach(p=>p.setEnabled(yes))
       }
     }
     const timeout=window.setTimeout(fail,12000)
@@ -26,9 +28,9 @@ export function startDirect(room:Room, token:string, channel:number, mic:MediaSt
     },750)
     function close(){
       if(closed)return
-      closed=true;edges.delete(edge);clearTimeout(timeout);clearInterval(health);pc.close()
+      closed=true;pending.delete(peer);edges.delete(edge);clearTimeout(timeout);clearInterval(health);pc.close()
       if(player){dispose(player);player.pause();player.srcObject=null;player.remove()}
-      if(routes.delete(peer))sub(true)
+      if(routes.delete(peer))forward(true)
     }
     function fail(){if(!closed){close();send({edge,close:true})}}
     async function check(){
@@ -44,12 +46,13 @@ export function startDirect(room:Room, token:string, channel:number, mic:MediaSt
         await audio.play()
         if(closed)return
         clearTimeout(timeout)
+        pending.delete(peer)
         routes.add(peer)
-        document.querySelectorAll<HTMLAudioElement>(`audio[data-peer="${peer}"][data-qz-voice="true"]`).forEach(p=>p.pause())
-        sub(false);audio.muted=false
+        forward(false);audio.muted=false
       }catch{fail()}
     }
     pc.onicecandidate=e=>{if(e.candidate&&!closed)emit({ice:e.candidate})}
+    pc.oniceconnectionstatechange=()=>{if(['failed','disconnected','closed'].includes(pc.iceConnectionState))fail()}
     pc.onconnectionstatechange=check
     pc.ontrack=e=>{track=e.track;track.onunmute=check;track.onended=fail;track.onmute=()=>{if(player)fail()};void check()}
     let chain=Promise.resolve()
@@ -77,7 +80,9 @@ export function startDirect(room:Room, token:string, channel:number, mic:MediaSt
       }).catch(fail)
     }
     edges.set(edge,{close,receive})
-    const sender=pc.addTrack(mic,new MediaStream([mic]))
+    let sender:RTCRtpSender
+    try{sender=pc.addTrack(mic,new MediaStream([mic]))}catch{fail();return}
+    pending.add(peer)
     const params=sender.getParameters()
     if(params.encodings.length){params.encodings[0].maxBitrate=profile.kbps*1000;void sender.setParameters(params).catch(fail)}
     if(offer)receive()

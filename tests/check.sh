@@ -7,7 +7,7 @@ for f in lab/{audio,engine,ui,voice-gate}.js; do node --check "$f"; done
 test -s lab/tree-ui.mjs && test -s lab/tree-ui.css || { echo "Run npm run build first"; exit 1; }
 if grep -q 'process\.env\.NODE_ENV' lab/tree-ui.mjs; then echo 'Browser bundle references Node process.env.NODE_ENV' >&2; exit 1; fi
 tmp=$(mktemp -d)
-trap 'if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+trap 'if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
 go build -o "$tmp/quietzone" ./cmd/quietzone
 mkdir "$tmp/lab"
 printf model-a > "$tmp/lab/gtcrn_simple.onnx"

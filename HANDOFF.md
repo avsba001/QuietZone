@@ -1,5 +1,11 @@
 # QuietZone 开发交接
 
+## 管理员语音连接和网页标题
+
+`frontend/VoiceLinks.vue` 显示管理员所选频道的成员连接。`/api/voice-links` 接收浏览器自己的接收方向、路径和声音检测结果，按频道和入房版本校验。只有管理员收到汇总。报告保存在会话内，超过八秒不展示。状态用于排查通话，听感仍需真人验证。
+
+管理员在「设置 → 网页标签标题」保存全站标题。`/api/site-title` 写入 SQLite 的 `site_settings`，设置通过频道快照同步。默认值为 `quietzone 频道树`，清空保存恢复默认。
+
 ## 阶段性开发顺序
 
 **第一阶段已发布，下一步从第二阶段的频道密码开始。** 交接时更新下表状态，测试结果、未验证项和提交记录写入 [PROGRESS.md](PROGRESS.md)。
@@ -65,10 +71,10 @@ POST /api/moderate 限管理员，mute / release 均撤销旧连接、递增语�
 - 下一步：用两个真实设备和不同网络验证双向收音、静音与恢复、各模型听感和长时稳定性，以及公网 ICE 路径。HTTPS 与本地合成麦克风测试不代表这些项目已验收。
 
 
-通话 AI 首版：`frontend/denoise.ts` 复用 48 kHz AudioWorklet 与单线程 WASM Worker，输出一条音轨供 SFU 和 P2P 共用。设置默认关闭，手机、音乐模式和双声道绕过。失败停止发布并提示静音，不回落到原始麦克风。Go 部署要随前端打包 `prepare.sh` 产出的模型和运行库，以及 `lab/audio.js`、`lab/engine.js`。下一步验证测试服资源与真实麦克风、长时负载和听感。
+通话 AI 首版：`frontend/denoise.ts` 复用 48 kHz AudioWorklet 与单线程 WASM Worker，输出一条音轨供 SFU 和 P2P 共用。桌面默认 DPDFNet，手机、音乐模式和双声道绕过。失败停止发布并提示静音，不回落到原始麦克风。Go 部署要随前端打包 `prepare.sh` 产出的模型和运行库，以及 `lab/audio.js`、`lab/engine.js`。下一步验证测试服资源与真实麦克风、长时负载和听感。
 
 频道音质：Go 端 cmd/quietzone/audio.go、SQLite channel_audio、管理员 POST /api/audio，前端 AudioProfile.vue、profile.ts、Tree.vue 和 direct.ts。修改生效时保留静音重连。音乐模式后续应默认绕过 AI 降噪；FEC 与带宽自适应仍由 WebRTC 协商，未实现独立开关。
 
-最新：Go 版已接入可选 P2P 与 SFU 回退。反代需转发 /api/direct 的 WebSocket Upgrade 并保留原始 Host。手机、禁用策略和未主动选择直连的客户端仅使用 SFU。管理员限制按会话生效。桌面每人最多 8 条；首次使用需在设置中明确开启，静音时关闭直连。下一步跨网络验证、故障恢复冷却及通话降噪。
+最新：Go 版已接入可选 P2P 与 SFU 回退。反代需转发 /api/direct 的 WebSocket Upgrade 并保留原始 Host。手机、禁用策略和关闭直连的客户端仅使用 SFU。管理员限制按会话生效。桌面每人最多 8 条；桌面首次使用默认开启，静音时关闭直连。下一步跨网络验证、故障恢复冷却及通话降噪。
 
 最新：Go 对切换、移人、退出和过期发起 LiveKit RemoveParticipant，并按频道及身份版本校验信令。入口 /rtc 和 /rtc/ 必须转给 Go 并支持 WebSocket 升级；LiveKit API 仅允许后端访问，禁止客户端直连绕过校验。清退失败有限重试，非强一致。下一步测公网媒体路径及异常恢复。

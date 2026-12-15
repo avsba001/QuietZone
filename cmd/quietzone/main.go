@@ -39,6 +39,7 @@ type member struct {
 }
 
 type session struct {
+	linkReport    *linkReport
 	lastChat      time.Time
 	live          *liveSocket
 	epoch         uint64
@@ -50,6 +51,7 @@ type session struct {
 }
 
 type app struct {
+	title    string
 	pin      string
 	images   bool
 	revision uint64
@@ -93,6 +95,9 @@ func setup(db *sql.DB, admin string) (*app, error) {
 	if err := db.QueryRow("SELECT images FROM chat_settings WHERE id=1").Scan(&a.images); err != nil {
 		return nil, err
 	}
+	if err := a.loadTitle(); err != nil {
+		return nil, err
+	}
 	if err := a.loadTree(); err != nil {
 		return nil, err
 	}
@@ -116,6 +121,8 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		Name, Password, Member, Pref string
 		Action                       string
 		Images                       *bool
+		Title                        *string
+		Report                       *linkReport
 		Channel                      int
 	}
 	if !isRead {
@@ -134,7 +141,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	a.expire(now)
 	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	self := a.sessions[key]
-	if self != nil {
+	if self != nil && r.URL.Path != "/api/voice-links" {
 		self.seen = now
 	}
 	switch r.URL.Path {
@@ -246,6 +253,13 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"token": key})
 		return
 	case "/api/tree":
+	case "/api/site-title":
+		if !a.saveTitle(w, self, input.Title) {
+			return
+		}
+	case "/api/voice-links":
+		a.voiceLinks(w, self, input.Report, now)
+		return
 	case "/api/images":
 		if self == nil || !self.Admin {
 			http.Error(w, "需要管理员权限", 403)

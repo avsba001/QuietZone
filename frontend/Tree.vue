@@ -9,12 +9,13 @@ import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, MicOff, PhoneOff, Volume2 } from 'lucide-vue-next'
 import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines, MessageSquare, Send, ImagePlus } from 'lucide-vue-next'
 import AudioProfile from './AudioProfile.vue'
+import VoiceLinks, {type LinkReport} from './VoiceLinks.vue'
 import {publishOptions,type Profile} from './profile'
 type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
 const editor=ref<InstanceType<typeof AudioProfile>>()
 type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean;forced:boolean;moderation:number;pref?:string }
 type ChatMessage = {id:number;image:string;name:string;text:string;at:string}
-type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean; revision:number;epoch?:number;images?:boolean }
+type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean; revision:number;epoch?:number;images?:boolean;title?:string }
 const state = ref<Snapshot>({ channels: [], members: [], self: '', revision:0 })
 const snapshot=computed<Snapshot>({
  get:()=>state.value,
@@ -23,6 +24,17 @@ const snapshot=computed<Snapshot>({
    if(next.self!==state.value.self||next.revision>=state.value.revision)state.value=next
  }
 })
+const defaultTitle='quietzone 频道树'
+watch(()=>snapshot.value.title,title=>{document.title=title||defaultTitle},{immediate:true})
+const titleDraft=ref('')
+const titleFeedback=ref('')
+async function saveTitle(){
+ if(busy.value)return
+ busy.value=true;titleFeedback.value=''
+ try{snapshot.value=await request<Snapshot>('site-title',{title:titleDraft.value});titleDraft.value=snapshot.value.title||defaultTitle;titleFeedback.value='已保存'}
+ catch(err){titleFeedback.value=err instanceof Error?err.message:'保存失败'}
+ finally{busy.value=false}
+}
 const collapsed = ref(new Set<number>())
 const me = computed(() => snapshot.value.members.find(m => m.id === snapshot.value.self))
 const current = computed(() => snapshot.value.channels.find(c => c.id === me.value?.channel))
@@ -76,12 +88,15 @@ function preferenceID(){
  }catch{}
  return id
 }
+try{nickname.value=localStorage.getItem('quietzone.nickname')||''}catch{}
 const validNickname=computed(()=>/[^\s\p{Cc}\p{Cf}\p{M}\u2800\u3164]/u.test(nickname.value))
 function join() {
   if(!validNickname.value)return
   if(snapshot.value.voice)try{audio()}catch{/* Allow text chat without Web Audio. */}
   return run(async () => {
-    const result = await request<{ token: string }>('join', { pref: preferenceID(), name: nickname.value.trim(), password: password.value })
+    const name=nickname.value.trim()
+    const result = await request<{ token: string }>('join', { pref: preferenceID(), name, password: password.value })
+    try{localStorage.setItem('quietzone.nickname',name)}catch{}
     token = result.token; password.value = ''; connectEvents(); await refresh()
   })
 }
@@ -200,10 +215,21 @@ function sendChat(image=''){
  sendingChat.value=true
  socket.send(JSON.stringify({channel:sender.channel,epoch:snapshot.value.epoch,text,image}))
 }
-async function sendFile(event:Event){
+function transferImage(event:ClipboardEvent|DragEvent){
+ const data='clipboardData' in event?event.clipboardData:event.dataTransfer
+ if(!data?.files.length)return
+ event.preventDefault()
+ if(!snapshot.value.images){chatError.value='图片聊天已关闭';return}
+ if(data.files.length!==1){chatError.value='请每次发送一张图片';return}
+ void sendImage(data.files[0])
+}
+function sendFile(event:Event){
  const el=event.target as HTMLInputElement
  const file=el.files?.[0];el.value=''
- if(!file||sendingChat.value||!snapshot.value.images)return
+ if(file)void sendImage(file)
+}
+async function sendImage(file:File){
+ if(!online.value||sendingChat.value||!snapshot.value.images)return
  const entry=entryRevision,ws=socket
  sendingChat.value=true
  try{
@@ -225,7 +251,7 @@ let room: Room | undefined
 const audioState = ref('未连接语音'), active = ref(false)
 const players = new Set<HTMLMediaElement>()
 const muted=ref(false)
-const model=ref<Model>('off'),noiseState=ref('')
+const model=ref<Model>(mobile?'off':'dp'),noiseState=ref('')
 const useModel=computed(()=>mobile||profile.value.music||profile.value.stereo?'off':model.value)
 let processing:AbortController|undefined
 const micVolume=ref(100)
@@ -276,7 +302,7 @@ async function publishMic(r:Room){
 }
 let closing=Promise.resolve()
 const changingMic=ref(false), playbackBlocked=ref(false)
-const allowDirect=ref(false), outputVolume=ref(100)
+const allowDirect=ref(!mobile), outputVolume=ref(100)
 const settings=ref<HTMLDialogElement>(), devices=ref<MediaDeviceInfo[]>([])
 const input=ref(''), output=ref(''),theme=ref('dark'), audioError=ref('')
 const echo=ref(true), gain=ref(true), suppression=ref(true)
@@ -293,8 +319,8 @@ try{
  if(Number.isInteger(saved.micVolume)&&saved.micVolume>=0&&saved.micVolume<=200)micVolume.value=saved.micVolume
  vad.value=saved.vad===true
  if(Number.isInteger(saved.threshold)&&saved.threshold>=-80&&saved.threshold<=0)threshold.value=saved.threshold
- allowDirect.value=!mobile&&saved.direct===true
- if(['rn','gt','dp'].includes(saved.model))model.value=saved.model
+ allowDirect.value=!mobile&&saved.direct!==false
+ if(!mobile&&['off','rn','gt','dp'].includes(saved.model))model.value=saved.model
  echo.value=saved.echo!==false
  gain.value=saved.gain!==false
  suppression.value=saved.suppression!==false
@@ -353,7 +379,7 @@ async function pickOutput(){
    output.value=chosen.deviceId
  }catch{deviceMessage.value='未选择扬声器，请检查音频输出权限。'}
 }
-function openSettings(){audioError.value='';settings.value?.showModal();refreshDevices()}
+function openSettings(){audioError.value='';titleDraft.value=document.title;titleFeedback.value='';settings.value?.showModal();refreshDevices()}
 const volumes=ref(new Map<string,number>())
 function volume(m:Member){
  const id=m.pref||m.id
@@ -396,13 +422,42 @@ watch([micVolume,vad,threshold,input,output,theme,allowDirect,outputVolume,model
 })
 watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('audio[data-qz-voice]').forEach(setOutput))
 const routes=ref(new Set<string>())
+const pendingDirect=new Set<string>()
+const linkReports=ref<Record<string,LinkReport>>({})
+let reportTimer:number|undefined,reportBusy=false
+async function reportVoiceLinks(){
+  const self=me.value,generation=token,epoch=snapshot.value.epoch??0
+  if(!self||!snapshot.value.voice||reportBusy||!snapshot.value.members.some(member=>member.admin))return
+  reportBusy=true
+  const report:LinkReport={channel:self.channel,epoch,connected:active.value,muted:muted.value,links:{}}
+  if(report.connected){
+    for(const peer of snapshot.value.members){
+      if(peer.id===self.id||peer.channel!==self.channel)continue
+      const direct=routes.value.has(peer.id)
+      const player=Array.from(direct?document.querySelectorAll<HTMLAudioElement>('audio[data-qz-voice="direct"]'):players)
+        .find(p=>p.dataset.peer===peer.id&&!p.muted&&!p.paused)
+      if(direct||player||pendingDirect.has(peer.id))report.links[peer.id]={
+        route:direct?'p2p':player?'sfu':'',attempt:pendingDirect.has(peer.id)&&!direct,
+        receiving:player?speaking.value.has(player)?'sound':player.readyState>=2?'quiet':'waiting':'waiting'
+      }
+    }
+  }
+  try{
+    const data=await request<Record<string,LinkReport>>('voice-links',{report})
+    if(token===generation&&me.value?.admin)linkReports.value=data
+  }catch{if(token===generation)linkReports.value={}}
+  finally{reportBusy=false}
+}
+watch(()=>me.value?.id,()=>{linkReports.value={};void reportVoiceLinks()})
+onMounted(()=>{reportTimer=window.setInterval(reportVoiceLinks,2000)})
+onUnmounted(()=>window.clearInterval(reportTimer))
 let stopDirect:(()=>void)|undefined
 function syncDirect(){
   stopDirect?.();stopDirect=undefined
   if(!room||!me.value||mobile||me.value.forced||me.value.blocked||!allowDirect.value||muted.value||audioState.value!=='已连接语音')return
   const track=room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack
   if(track?.readyState==='live'){
-    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value,dispose)}catch{/* SFU remains subscribed */}
+    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value,dispose,syncPlayback,pendingDirect)}catch{/* SFU remains subscribed */}
   }
 }
 watch([allowDirect,()=>me.value?.blocked],syncDirect)
@@ -422,11 +477,19 @@ function moderate(m:Member){return run(async()=>{
  row.moderation=peer.moderation
  updateLevels()
 })}
+function syncPlayback(peer:string){
+  for(const player of players){
+    if(player.dataset.peer!==peer)continue
+    player.muted=routes.value.has(peer)
+    if(player.muted)player.pause()
+    else void player.play().catch(()=>{if(players.has(player)&&!player.muted)playbackBlocked.value=true})
+  }
+}
 async function resumePlayback(){
  audio()
  const r=room
  if(!r)return
- const results=await Promise.allSettled([...players].map(player=>player.play()))
+ const results=await Promise.allSettled([...players].filter(player=>!player.muted).map(player=>player.play()))
  if(room===r)playbackBlocked.value=results.some(result=>result.status==='rejected')
 }
 function hangup() {
@@ -455,7 +518,6 @@ async function connectAudio() {
   const attached = new Map<object,HTMLMediaElement>()
   next.on(RoomEvent.TrackSubscribed, (track,pub,participant) => {
     const peer=participant.identity.split('-')[0]
-    if(routes.value.has(peer)){pub.setSubscribed(false);return}
     if (room !== next || track.kind !== Track.Kind.Audio) return
     if(attached.has(track))return
     const player = track.attach()
@@ -465,7 +527,8 @@ async function connectAudio() {
     attached.set(track,player)
     players.add(player)
     document.body.append(player)
-    player.play().catch(() => { if(room===next&&players.has(player)) playbackBlocked.value=true })
+    pub.setEnabled(!routes.value.has(peer))
+    syncPlayback(peer)
   })
   next.on(RoomEvent.TrackUnsubscribed, track => {
     const player=attached.get(track)
@@ -614,6 +677,14 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <header class="top"><div class="brand"><span class="mark"><AudioLines :size="21"/></span>QuietZone</div><span>{{me?.name || '未加入'}} {{me?.admin?' · 管理员':''}}</span><button @click="openSettings"><Settings2/>设置</button></header>
  <dialog ref="settings" class="preferences" aria-labelledby="settings-title">
   <div class="section-heading"><h2 id="settings-title">设置</h2><button @click="settings?.close()">完成</button></div>
+ <section v-if="me?.admin">
+  <h3>网页标签标题</h3>
+  <form @submit.prevent="saveTitle">
+   <label>标题 <input v-model="titleDraft" maxlength="160" :placeholder="defaultTitle"></label>
+   <button :disabled="busy">保存标题</button>
+   <span role="status">{{titleFeedback}}</span>
+  </form>
+ </section>
   <fieldset><legend>语音设备</legend>
    <label>麦克风<select v-model="input"><option value="">{{defaultLabel('audioinput')}}</option><option v-if="input&&!choices('audioinput').some(d=>d.deviceId===input)" :value="input" disabled>已保存设备不可见</option><option v-for="(d,i) in choices('audioinput')" :key="d.deviceId" :value="d.deviceId">{{d.label||`麦克风 ${i+1}`}}</option></select></label>
    <label>麦克风音量 {{micVolume}}%<input type="range" min="0" max="200" v-model.number="micVolume"></label>
@@ -684,7 +755,11 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
  <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><MicOff v-if="m.forced" class="locked" aria-label="管理员已闭麦"/><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}</button></template>
  <p role="alert">{{editError||status}}</p>
- <section v-if="current" class="channel-chat" aria-labelledby="channel-chat-heading">
+ <VoiceLinks v-if="me?.admin&&snapshot.voice&&(target||focusChannel||current)"
+   :key="target?.channel??focusChannel?.id??current?.id" :focus="target?.id"
+   :members="snapshot.members.filter(m=>m.channel===(target?.channel??focusChannel?.id??current?.id))"
+   :reports="linkReports" :name="snapshot.channels.find(c=>c.id===(target?.channel??focusChannel?.id??current?.id))?.name??''"/>
+ <section v-if="current" class="channel-chat" @paste="transferImage" @dragover.prevent @drop="transferImage" aria-labelledby="channel-chat-heading">
  <h2 id="channel-chat-heading"><MessageSquare/> 频道聊天 <span class="hint">· {{current.name}}</span></h2>
  <p v-if="!online" role="status">正在重连实时服务，离线消息不会补发。若持续失败，请检查 /api/events 反向代理。</p>
  <dialog ref="preview" class="preview" @click="preview?.close()" @close="picture=''"><img v-if="picture" :src="'data:image/jpeg;base64,'+picture" alt="图片预览"><button>关闭</button></dialog>
@@ -701,7 +776,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <input hidden ref="filePicker" type="file" accept="image/jpeg,image/png,image/webp" @change="sendFile">
  <button type="button" title="发送图片" aria-label="发送图片" :disabled="!online||sendingChat" @click="filePicker?.click()"><ImagePlus/></button>
  </template>
- <input v-model="draft" aria-label="频道消息" placeholder="输入消息" maxlength="500" autocomplete="off" :readonly="sendingChat">
+ <input v-model="draft" aria-label="频道消息" :placeholder="snapshot.images?'输入消息，可粘贴或拖入图片':'输入消息'" maxlength="500" autocomplete="off" :readonly="sendingChat">
  <button class="primary" :disabled="!online||!draft.trim()||sendingChat"><Send/>发送</button>
  </form>
  <p v-if="chatError" role="alert">{{chatError}}</p>
