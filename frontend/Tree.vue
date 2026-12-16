@@ -13,7 +13,7 @@ import VoiceLinks, {type LinkReport} from './VoiceLinks.vue'
 import {publishOptions,type Profile} from './profile'
 type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
 const editor=ref<InstanceType<typeof AudioProfile>>()
-type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean;forced:boolean;moderation:number;pref?:string }
+type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean;forced:boolean;muted:boolean;moderation:number;pref?:string }
 type ChatMessage = {id:number;image:string;name:string;text:string;at:string}
 type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean; revision:number;epoch?:number;images?:boolean;title?:string }
 const state = ref<Snapshot>({ channels: [], members: [], self: '', revision:0 })
@@ -173,7 +173,7 @@ function connectEvents(){
  closeEvents()
  if(!token)return
  const ws=socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/events')
- ws.onopen=()=>{if(socket===ws)ws.send(JSON.stringify({token}))}
+ ws.onopen=()=>{if(socket===ws){ws.send(JSON.stringify({token}));sendMute()}}
  ws.onmessage=e=>{
    if(socket!==ws)return
    const data=JSON.parse(e.data)
@@ -251,6 +251,13 @@ let room: Room | undefined
 const audioState = ref('未连接语音'), active = ref(false)
 const players = new Set<HTMLMediaElement>()
 const muted=ref(false)
+function sendMute(){
+ const self=me.value
+ if(self&&socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({muted:muted.value,moderation:self.moderation}))
+}
+function isMuted(m:Member){return m.forced||(m.id===me.value?.id?muted.value:m.muted)}
+// The processing graph owns the original track. LiveKit may stop only its clone.
+let warmTrack:MediaStreamTrack|undefined,sendTrack:MediaStreamTrack|undefined
 const model=ref<Model>(mobile?'off':'dp'),noiseState=ref('')
 const useModel=computed(()=>mobile||profile.value.music||profile.value.stereo?'off':model.value)
 let processing:AbortController|undefined
@@ -258,23 +265,43 @@ const micVolume=ref(100)
 const vad=ref(false),threshold=ref(-45),level=ref(-80), transmitting=ref(false)
 let port:MessagePort|undefined
 const config=()=>({micVolume:micVolume.value,vad:vad.value,threshold:threshold.value})
-watch([micVolume,vad,threshold],()=>port?.postMessage(config()))
-function stopProcessing(){port=undefined;level.value=-80;transmitting.value=false;processing?.abort();processing=undefined;noiseState.value=''}
+const gateConfig=()=>({...config(),micVolume:muted.value?0:micVolume.value})
+watch([micVolume,vad,threshold,muted],()=>port?.postMessage(gateConfig()),{flush:'sync'})
+watch(muted,off=>{
+ if(sendTrack)sendTrack.enabled=!off
+ if(off)transmitting.value=false
+ sendMute()
+},{flush:'sync'})
+function stopProcessing(){sendTrack?.stop();sendTrack=undefined;warmTrack=undefined;port=undefined;level.value=-80;transmitting.value=false;processing?.abort();processing=undefined;noiseState.value=''}
 async function stopMic(r:Room){
  const track=r.localParticipant.getTrackPublication(Track.Source.Microphone)?.track
  track?.stop();stopProcessing()
  if(track)await r.localParticipant.unpublishTrack(track,true)
 }
+async function publishOutput(r:Room,source:MediaStreamTrack,p:Profile,signal:AbortSignal){
+  const track=sendTrack=source.clone()
+  track.enabled=!muted.value
+  await r.localParticipant.publishTrack(track,{...publishOptions(p),source:Track.Source.Microphone})
+  signal.throwIfAborted()
+  if(room===r)track.enabled=!muted.value
+}
 async function publishMic(r:Room){
   const p=profile.value
   const chosen=useModel.value
   if(me.value?.forced){muted.value=true;return}
+  if(warmTrack?.readyState==='live'&&processing){
+    await publishOutput(r,warmTrack,p,processing.signal)
+    return
+  }
   stopProcessing()
   const controller=processing=new AbortController()
   const failed=()=>{
-    if(processing!==controller||room!==r)return
-    muted.value=true;syncDirect()
-    void stopMic(r).catch(()=>{if(room===r)hangup()})
+    if(processing!==controller)return
+    const currentRoom=room
+    muted.value=true
+    stopDirect?.();stopDirect=undefined
+    if(currentRoom)void stopMic(currentRoom).catch(()=>{if(room===currentRoom)hangup()})
+    else stopProcessing()
     noiseState.value='音频处理已停止，麦克风已静音'
   }
   if(chosen!=='off')noiseState.value='正在加载 AI 降噪'
@@ -283,18 +310,17 @@ async function publishMic(r:Room){
       ? (await navigator.mediaDevices.getUserMedia({audio:capture.value})).getAudioTracks()[0]
       : await denoise(chosen,capture.value,controller.signal,failed)
     refreshDevices()
-    const result=await gate(mic,p.stereo,controller.signal,config,(db,open)=>{
+    const result=await gate(mic,p.stereo,controller.signal,gateConfig,(db,open)=>{
       level.value=db
-      transmitting.value=open&&(vad.value||db>-50)
+      transmitting.value=!muted.value&&open&&(vad.value||db>-50)
     },failed)
     controller.signal.throwIfAborted()
     port=result.port
-    const track=result.track
-    await r.localParticipant.publishTrack(track,{...publishOptions(p),source:Track.Source.Microphone})
-    controller.signal.throwIfAborted()
+    warmTrack=result.track
+    await publishOutput(r,result.track,p,controller.signal)
     noiseState.value=chosen==='off'?'':'AI 降噪已启用'
   }catch(error){
-    if(controller.signal.aborted)throw error
+    if(controller.signal.aborted||room!==r)throw error
     muted.value=true
     await stopMic(r)
     noiseState.value=chosen==='off'?'麦克风启动失败，请检查权限和音频处理支持':'AI 降噪启动失败，麦克风已静音'
@@ -399,7 +425,7 @@ function adjust(m:Member,event:Event){
 const monitors=new Map<HTMLMediaElement,ReturnType<typeof monitor>>()
 const speaking=ref(new Set<HTMLMediaElement>())
 function talking(m:Member){
- return !m.forced&&m.channel===me.value?.channel&&(m.id===me.value.id?transmitting.value:[...speaking.value].some(p=>p.dataset.peer===m.id))
+ return !isMuted(m)&&m.channel===me.value?.channel&&(m.id===me.value.id?transmitting.value:[...speaking.value].some(p=>p.dataset.peer===m.id))
 }
 function dispose(player:HTMLMediaElement){monitors.get(player)?.close();monitors.delete(player)}
 function updateLevels(){
@@ -454,7 +480,7 @@ onUnmounted(()=>window.clearInterval(reportTimer))
 let stopDirect:(()=>void)|undefined
 function syncDirect(){
   stopDirect?.();stopDirect=undefined
-  if(!room||!me.value||mobile||me.value.forced||me.value.blocked||!allowDirect.value||muted.value||audioState.value!=='已连接语音')return
+  if(!room||!me.value||mobile||me.value.forced||me.value.blocked||!allowDirect.value||audioState.value!=='已连接语音')return
   const track=room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack
   if(track?.readyState==='live'){
     try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value,dispose,syncPlayback,pendingDirect)}catch{/* SFU remains subscribed */}
@@ -492,9 +518,10 @@ async function resumePlayback(){
  const results=await Promise.allSettled([...players].filter(player=>!player.muted).map(player=>player.play()))
  if(room===r)playbackBlocked.value=results.some(result=>result.status==='rejected')
 }
-function hangup() {
+function hangup(keepProcessing=false) {
   playbackBlocked.value=false
-  stopProcessing()
+  if(!keepProcessing||warmTrack?.readyState!=='live')stopProcessing()
+  else {sendTrack?.stop();sendTrack=undefined}
   stopDirect?.();stopDirect=undefined
   const previous = room
   room = undefined
@@ -551,7 +578,7 @@ async function connectAudio() {
     if(room!==next) return
     await next.connect(location.origin.replace(/^http/,'ws'),grant.token)
     if(room!==next) { await next.disconnect(); return }
-    if(!muted.value&&!me.value?.forced) await publishMic(next)
+    if(!me.value?.forced&&(!muted.value||warmTrack)) await publishMic(next)
     if(room!==next) { await next.disconnect(); return }
     audioState.value='已连接语音'
     syncDirect()
@@ -571,11 +598,14 @@ watch(()=>[me.value?.id,me.value?.moderation,me.value?.forced] as const,
 watch([
   ()=>me.value?.id,
   ()=>me.value?.channel,
-  ()=>JSON.stringify([me.value?.moderation,current.value?.audio,useModel.value,capture.value])
-],([id,channel],[oldId,oldChannel])=>{
+  ()=>JSON.stringify([current.value?.audio,useModel.value,capture.value]),
+  ()=>me.value?.moderation
+],([id,channel,settings,revision],[oldId,oldChannel,oldSettings,oldRevision])=>{
   const entered=id!==oldId||channel!==oldChannel
   const follow=(entered||active.value)&&channel&&snapshot.value.voice
-  hangup()
+  const moderationOnly=!!follow&&!entered&&settings===oldSettings&&revision!==oldRevision
+  if(moderationOnly)muted.value=true
+  hangup(moderationOnly)
   if (follow) void connectAudio()
 }, {flush:'sync'})
 function exitPage(){
@@ -653,15 +683,16 @@ async function toggleMic(){
   const r=room
   if(!r||changingMic.value||me.value?.forced)return
   changingMic.value=true
-  const enable=muted.value
-  if(!enable){muted.value=true;syncDirect()}
   try{
-    if(enable){
-      muted.value=false
+    if(!muted.value){muted.value=true;return}
+    if(sendTrack?.readyState!=='live'){
+      // First use after a hard disconnect or audio-setting change: stay silent
+      // until the processed track has been published with current permissions.
       await publishMic(r)
-    }else await stopMic(r)
-    if(room===r)syncDirect()
-    else await r.disconnect()
+      if(room!==r||me.value?.forced||!sendTrack)return
+      syncDirect()
+    }
+    muted.value=false
   }catch{if(room===r){hangup();editError.value='麦克风切换失败，已断开语音'}}
   finally{changingMic.value=false}
 }
@@ -688,7 +719,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
   <fieldset><legend>语音设备</legend>
    <label>麦克风<select v-model="input"><option value="">{{defaultLabel('audioinput')}}</option><option v-if="input&&!choices('audioinput').some(d=>d.deviceId===input)" :value="input" disabled>已保存设备不可见</option><option v-for="(d,i) in choices('audioinput')" :key="d.deviceId" :value="d.deviceId">{{d.label||`麦克风 ${i+1}`}}</option></select></label>
    <label>麦克风音量 {{micVolume}}%<input type="range" min="0" max="200" v-model.number="micVolume"></label>
-   <small v-if="micVolume===0">当前不传出声音，麦克风仍在采集。要停止采集，请点击静音。</small>
+   <small v-if="micVolume===0">当前不传出声音。要停止采集，请点击「断开语音」。</small>
    <small v-else-if="micVolume>100">放大可能产生失真，也会影响语音检测。</small>
    <label>扬声器<select v-model="output" :disabled="!sinkAvailable"><option value="">{{defaultLabel('audiooutput')}}</option><option v-if="output&&!choices('audiooutput').some(d=>d.deviceId===output)" :value="output" disabled>已保存设备不可见</option><option v-for="(d,i) in choices('audiooutput')" :key="d.deviceId" :value="d.deviceId">{{d.label||`扬声器 ${i+1}`}}</option></select></label>
    <label>播放音量 {{outputVolume}}%<input type="range" min="0" max="100" v-model.number="outputVolume"></label>
@@ -709,7 +740,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
   <fieldset><legend>麦克风处理</legend>
    <label>AI 降噪<select v-model="model" :disabled="mobile||profile.music||profile.stereo"><option value="off">关闭</option><option value="rn">RNNoise</option><option value="gt">GTCRN</option><option value="dp">DPDFNet</option></select></label>
    <small v-if="me?.forced">管理员已将你闭麦，解除后请手动开麦。</small>
-   <small v-else-if="muted&&model!=='off'">当前已静音，取消静音后启动所选降噪。</small>
+   <small v-else-if="muted&&active">静音时可能仍在采集麦克风。要停止采集，请点击「断开语音」。</small>
    <label><input type="checkbox" v-model="echo" :disabled="profile.music"> 回声消除</label>
    <label><input type="checkbox" v-model="gain" :disabled="profile.music"> 自动增益</label>
    <label><input type="checkbox" :checked="capture.noiseSuppression" @change="suppression=!suppression" :disabled="profile.music||useModel!=='off'"> 浏览器降噪</label>
@@ -736,7 +767,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="children" class="disclose" :aria-expanded="!collapsed.has(c.id)" :aria-label="'展开或折叠 '+c.name" @click="collapsed.has(c.id)?collapsed.delete(c.id):collapsed.add(c.id)"><ChevronRight v-if="collapsed.has(c.id)"/><ChevronDown v-else/></button><span v-else class="space"></span>
  <button class="tree-name" :draggable="!!me?.admin" @dragstart="drag=c.id;$event.dataTransfer?.setData('text/plain',String(c.id))" @dragend="resetDrag" @click="select(c.id)" @dblclick="change(c.id)" @keydown.enter.prevent="change(c.id)"><Headphones/>{{c.name}}</button>
  <button v-if="me?.admin" :title="'管理 '+c.name" @click="select(c.id)"><Settings2/></button></div>
- <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><MicOff v-if="m.forced" class="locked" aria-label="管理员已闭麦"/><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
+ <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
  </div>
  <div v-if="drag" class="rootzone" :class="{inside:anchor===0}" @dragover="over($event,0)" @drop.prevent="drop($event,0)">移到顶级</div>
  </aside>
@@ -753,7 +784,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="me.admin" @click="editor?.open(focusChannel)"><Settings2/>频道音质</button>
  <button v-if="focusChannel.id!==me.channel" class="primary" @click="change(focusChannel.id)"><Headphones/>进入频道</button>
  <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
- <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><MicOff v-if="m.forced" class="locked" aria-label="管理员已闭麦"/><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}</button></template>
+ <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}</button></template>
  <p role="alert">{{editError||status}}</p>
  <VoiceLinks v-if="me?.admin&&snapshot.voice&&(target||focusChannel||current)"
    :key="target?.channel??focusChannel?.id??current?.id" :focus="target?.id"
@@ -802,6 +833,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
 .meter input::-webkit-slider-thumb{appearance:none;width:7px;height:30px;border:1px solid #152034;background:white;border-radius:4px;box-shadow:0 0 4px #0007}
 .meter input::-moz-range-thumb{width:7px;height:30px;background:white;border:1px solid #152034}
 
+.soft-muted{color:var(--muted,#98a5ba)}
 .preferences{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:14px;width:min(94vw,490px);padding:20px;max-height:90dvh;overflow:auto}
 .preferences::backdrop{background:#0008}.preferences fieldset{border:1px solid var(--line);border-radius:10px;margin:14px 0;padding:14px;min-width:0}
 .preferences label{display:flex;align-items:center;gap:8px;margin:8px 0}.preferences select,.preferences input[type=range]{margin-left:auto;width:60%;min-width:0;accent-color:var(--accent)}

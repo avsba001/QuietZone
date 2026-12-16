@@ -48,6 +48,36 @@ func TestLiveChatIsolation(t *testing.T) {
 		}
 	}
 }
+func TestSoftMutePresence(t *testing.T) {
+	c := &liveSocket{out: make(chan []byte, 4)}
+	s := &session{live: c, member: member{ID: "peer"}}
+	a := &app{sessions: map[string]*session{"key": s}}
+	set := func(off bool, rev uint64) {
+		t.Helper()
+		if problem := a.relay("key", c, chatInput{Muted: &off, Moderation: rev}); problem != "" {
+			t.Fatal(problem)
+		}
+	}
+	set(true, 0)
+	if !s.Muted || !strings.Contains(string(<-c.out), `"muted":true`) || a.chatID != 0 || !s.lastChat.IsZero() {
+		t.Fatal("mute should update presence without a chat message")
+	}
+	s.Forced, s.Moderation = true, 1
+	set(false, 1)
+	if !s.Muted || !s.Forced {
+		t.Fatal("forced mute bypassed")
+	}
+	s.Forced, s.Moderation = false, 2
+	set(false, 0)
+	if !s.Muted {
+		t.Fatal("stale unmute accepted")
+	}
+	set(false, 2)
+	if s.Muted {
+		t.Fatal("unmute failed")
+	}
+}
+
 func TestImagePolicy(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {

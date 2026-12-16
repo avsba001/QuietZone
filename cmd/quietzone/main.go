@@ -28,6 +28,7 @@ type channel struct {
 }
 
 type member struct {
+	Muted      bool   `json:"muted"`
 	Pref       string `json:"pref,omitempty"`
 	Forced     bool   `json:"forced"`
 	Moderation uint64 `json:"moderation"`
@@ -177,6 +178,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 				peer.voiceRevision++
 				peer.Moderation++
 				peer.Forced = forced
+				peer.Muted = true
 			}
 			break
 		}

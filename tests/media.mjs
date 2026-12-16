@@ -67,7 +67,11 @@ try {
     await p.addInitScript(defaults=>{
       if(!defaults)localStorage.setItem('quietzone.settings.v1',JSON.stringify({direct:false,model:'off'}))
       window.connections=[]; window.captures=0
-      window.rawTracks=[]; window.audioOptions=[]
+      window.rawTracks=[]; window.audioOptions=[];window.workers=0;window.terminated=0
+      window.Worker=class extends Worker{
+        constructor(...args){super(...args);if(String(args[0]).includes('engine.js'))window.workers++}
+        terminate(){window.terminated++;super.terminate()}
+      }
       const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
       navigator.mediaDevices.getUserMedia=async opts=>{if(opts.audio){window.captures++;window.audioOptions.push(opts.audio)};const stream=await gum(opts);window.rawTracks.push(...stream.getAudioTracks());return stream}
       window.RTCPeerConnection=class extends RTCPeerConnection{constructor(...args){super(...args);window.connections.push(this)}}
@@ -85,6 +89,22 @@ try {
     const graph=owner.getByRole('region',{name:'语音连接'})
     await expect(graph).toContainText('2 人已连接语音')
     await expect(guest.getByRole('region',{name:'语音连接'})).toHaveCount(0)
+    const history=()=>guest.evaluate(()=>[window.captures,window.workers,window.terminated])
+    const initial=await history()
+    expect(initial[1]).toBeGreaterThan(0)
+    const icon=owner.locator('.tree-member').filter({hasText:'Guest'}).locator('.soft-muted')
+    const senders=()=>guest.evaluate(()=>window.connections.filter(c=>c.connectionState==='connected').flatMap(c=>c.getSenders()).filter(s=>s.track?.kind==='audio').map(s=>s.track.enabled))
+    await checkReceiver(owner,'direct')
+    for(let i=0;i<3;i++){
+      await button(guest,'静音').click()
+      await expect(icon).toHaveCount(1)
+      expect(await senders()).toEqual([false,false])
+      await expect(owner.locator('audio[data-qz-voice="direct"]')).toHaveCount(1)
+      await button(guest,'取消静音').click()
+      await expect(icon).toHaveCount(0)
+      expect(await senders()).toEqual([true,true])
+      expect(await history()).toEqual(initial)
+    }
     for(const closer of [guest,owner]){
       for(const p of [owner,guest])await checkReceiver(p,'direct')
       await graph.getByRole('button',{name:/P2P 直连/}).click()
@@ -104,6 +124,23 @@ try {
         await button(guest,'完成').click()
       }
     }
+    await owner.locator('.tree-member').filter({hasText:'Guest'}).click()
+    await button(owner,'强制闭麦').click()
+    await expect(button(guest,'管理员已闭麦')).toBeDisabled()
+    await connected(guest)
+    await expect(owner.locator('audio[data-qz-voice]')).toHaveCount(0)
+    expect(await history()).toEqual(initial)
+    await button(owner,'解除闭麦').click()
+    await expect(button(guest,'取消静音')).toBeEnabled({timeout:15000})
+    await expect(icon).toHaveCount(1)
+    expect((await senders()).every(x=>!x)).toBe(true)
+    await button(guest,'取消静音').click()
+    await expect(icon).toHaveCount(0)
+    expect(await history()).toEqual(initial)
+    await audible(owner)
+    await button(guest,'断开语音').click()
+    await expect.poll(()=>guest.evaluate(()=>window.rawTracks.every(t=>t.readyState==='ended')&&window.terminated>0)).toBe(true)
+    console.log('Soft mute, moderation, Worker retention and disconnect passed',initial)
   }else if(process.env.QUIETZONE_TEST_MODERATION==='1'){
     const member=owner.locator('.tree-member').filter({hasText:'Guest'})
     await member.click()
@@ -116,6 +153,28 @@ try {
         }
         await expect(owner.locator('audio[data-qz-voice="direct"]')).toHaveCount(1,{timeout:15000})
       }
+      const energy=()=>owner.evaluate(async kind=>{
+        const player=document.querySelector(`audio[data-qz-voice="${kind}"]`)
+        const track=player?.srcObject?.getAudioTracks()[0]
+        const receiver=window.connections.flatMap(c=>c.getReceivers()).find(r=>r.track===track)
+        if(receiver)for(const stat of (await receiver.getStats()).values()){
+          if(stat.type==='inbound-rtp')return stat.totalAudioEnergy
+        }
+        return -1
+      },direct?'direct':'true')
+      await expect.poll(energy).toBeGreaterThan(0)
+      await button(guest,'静音').click()
+      await expect(member.locator('.soft-muted')).toHaveCount(1)
+      await owner.waitForTimeout(650)
+      const silent=await energy()
+      expect(silent).toBeGreaterThan(0)
+      await owner.waitForTimeout(600)
+      const quietDelta=await energy()-silent
+      expect(quietDelta).toBeGreaterThanOrEqual(0)
+      expect(quietDelta).toBeLessThan(1e-6)
+      await button(guest,'取消静音').click()
+      await expect.poll(energy).toBeGreaterThan(silent+1e-5)
+      console.log('Receiver energy during mute:',direct?'P2P':'SFU',quietDelta)
       const before=await captures(owner)
       const prior=await captures(guest)
       await button(owner,'强制闭麦').click()
@@ -123,7 +182,7 @@ try {
       await connected(guest)
       await expect(button(owner,'静音')).toBeEnabled()
       await expect(owner.locator('audio[data-qz-voice]')).toHaveCount(0)
-      await expect.poll(()=>guest.evaluate(()=>window.rawTracks.every(t=>t.readyState==='ended'))).toBe(true)
+      await expect.poll(()=>guest.evaluate(()=>window.rawTracks.some(t=>t.readyState==='live'))).toBe(true)
       await audible(guest)
       expect(await captures(owner)).toBe(before)
       if(!direct){
@@ -167,7 +226,7 @@ try {
   await connected(owner)
   await expect(button(owner,'启用播放')).toBeVisible()
   await button(owner,'静音').click()
-  await expect.poll(()=>owner.evaluate(()=>window.rawTracks.every(t=>t.readyState==='ended'))).toBe(true)
+  await expect.poll(()=>owner.evaluate(()=>window.rawTracks.some(t=>t.readyState==='live'))).toBe(true)
   await owner.evaluate(()=>window.restorePlay())
   await button(owner,'启用播放').click()
   await expect(button(owner,'启用播放')).toHaveCount(0)
@@ -195,11 +254,11 @@ try {
       console.log('Processed audio publication verified:',model)
     }
     await button(owner,'静音').click()
-    await expect.poll(()=>owner.evaluate(()=>window.rawTracks.every(t=>t.readyState==='ended'))).toBe(true)
+    await expect.poll(()=>owner.evaluate(()=>window.rawTracks.some(t=>t.readyState==='live'))).toBe(true)
     await select('off')
     await button(owner,'取消静音').click()
     await audible(guest)
-    console.log('AI mute releases microphone')
+    console.log('AI soft mute retains capture until model change')
   }
   const quality=async level=>{
     await button(owner,'频道音质').click()
@@ -272,7 +331,7 @@ try {
   await button(owner,'强制闭麦').click()
   await expect(button(guest,'管理员已闭麦')).toBeDisabled({timeout:15000})
   await connected(guest)
-  await expect.poll(()=>guest.evaluate(()=>window.rawTracks.every(t=>t.readyState==='ended'))).toBe(true)
+  await expect.poll(()=>guest.evaluate(()=>window.rawTracks.some(t=>t.readyState==='live'))).toBe(true)
   await expect(owner.locator('audio[data-qz-voice]')).toHaveCount(0)
   await audible(guest)
   await button(owner,'解除闭麦').click()

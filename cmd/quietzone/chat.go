@@ -98,10 +98,12 @@ func (a *app) expire(now time.Time) {
 }
 
 type chatInput struct {
-	Channel int
-	Epoch   uint64
-	Text    string
-	Image   string
+	Muted      *bool
+	Moderation uint64
+	Channel    int
+	Epoch      uint64
+	Text       string
+	Image      string
 }
 
 func validImage(encoded string) bool {
@@ -122,7 +124,7 @@ func validImage(encoded string) bool {
 
 func (a *app) relay(key string, c *liveSocket, msg chatInput) string {
 	msg.Text = strings.TrimSpace(msg.Text)
-	if msg.Image == "" && (msg.Text == "" || utf8.RuneCountInString(msg.Text) > 500) {
+	if msg.Muted == nil && msg.Image == "" && (msg.Text == "" || utf8.RuneCountInString(msg.Text) > 500) {
 		return "消息须为 1–500 字"
 	}
 	a.Lock()
@@ -130,6 +132,14 @@ func (a *app) relay(key string, c *liveSocket, msg chatInput) string {
 	s := a.sessions[key]
 	if s == nil || s.live != c {
 		return "登录已失效"
+	}
+	if msg.Muted != nil {
+		// Presence only: never change server-enforced publishing permissions.
+		if msg.Moderation == s.Moderation && !s.Forced && s.Muted != *msg.Muted {
+			s.Muted = *msg.Muted
+			a.notify()
+		}
+		return ""
 	}
 	if time.Since(s.lastChat) < time.Second {
 		return "发送太快，请稍后重试"
