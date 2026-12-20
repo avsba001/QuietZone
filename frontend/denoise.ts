@@ -30,7 +30,6 @@ export async function denoise(model: Exclude<Model,'off'>, capture:MediaTrackCon
         if(data.error){fault();return}
         if(data.ready!==undefined){clearTimeout(timer);resolve();return}
         pending=Math.max(0,pending-1)
-        if(!pending)clearTimeout(timer)
         if(data.y?.length&&!signal.aborted)node?.port.postMessage(data.y,[data.y.buffer])
       }
       worker.postMessage(`${model}:1`)
@@ -49,8 +48,8 @@ export async function denoise(model: Exclude<Model,'off'>, capture:MediaTrackCon
     output.channelCount=1
     node.port.onmessage=({data})=>{
       if(signal.aborted||typeof data==='string')return
-      if(pending>=40){fault();return}
-      if(!pending)timer=window.setTimeout(fault,3000)
+      // Drop excess input under load; a full queue is not a Worker failure.
+      if(pending>=40)return
       pending++
       worker?.postMessage(data,[data.buffer])
     }

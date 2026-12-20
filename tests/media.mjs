@@ -69,7 +69,22 @@ try {
       window.connections=[]; window.captures=0
       window.rawTracks=[]; window.audioOptions=[];window.workers=0;window.terminated=0
       window.Worker=class extends Worker{
-        constructor(...args){super(...args);if(String(args[0]).includes('engine.js'))window.workers++}
+        constructor(...args){
+          super(...args)
+          if(!String(args[0]).includes('engine.js'))return
+          window.workers++
+          window.frames=0
+          this.addEventListener('message',event=>{
+            if(!event.data.y)return
+            if(window.held){event.stopImmediatePropagation();window.held.push(event.data)}
+            else window.frames++
+          })
+          window.releaseFrames=()=>{
+            const held=window.held
+            window.held=null
+            for(const data of held)this.dispatchEvent(new MessageEvent('message',{data}))
+          }
+        }
         terminate(){window.terminated++;super.terminate()}
       }
       const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
@@ -95,6 +110,18 @@ try {
     const icon=owner.locator('.tree-member').filter({hasText:'Guest'}).locator('.soft-muted')
     const senders=()=>guest.evaluate(()=>window.connections.filter(c=>c.connectionState==='connected').flatMap(c=>c.getSenders()).filter(s=>s.track?.kind==='audio').map(s=>s.track.enabled))
     await checkReceiver(owner,'direct')
+    // Simulate an overloaded Worker by withholding replies beyond both old limits.
+    await guest.evaluate(()=>{window.held=[]})
+    await expect.poll(()=>guest.evaluate(()=>window.held.length)).toBe(40)
+    await guest.waitForTimeout(3300)
+    expect(await guest.evaluate(()=>window.held.length)).toBe(40)
+    await expect(button(guest,'静音')).toBeEnabled()
+    const released=await guest.evaluate(()=>{window.releaseFrames();return window.frames})
+    await expect.poll(()=>guest.evaluate(()=>window.frames)).toBeGreaterThan(released+50)
+    expect(await history()).toEqual(initial)
+    await expect(icon).toHaveCount(0)
+    await checkReceiver(owner,'direct')
+    console.log('Full AI queue recovered without muting or restarting')
     for(let i=0;i<3;i++){
       await button(guest,'静音').click()
       await expect(icon).toHaveCount(1)
