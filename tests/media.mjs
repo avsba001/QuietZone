@@ -101,6 +101,7 @@ try {
   await Promise.all([audible(owner),audible(guest)])
   if(process.env.QUIETZONE_TEST_DEFAULTS==='1'){
     for(const p of [owner,guest])await expect(p.locator('footer')).toContainText('AI 降噪已启用')
+    await button(owner,'语音连接').click()
     const graph=owner.getByRole('region',{name:'语音连接'})
     await expect(graph).toContainText('2 人已连接语音')
     await expect(guest.getByRole('region',{name:'语音连接'})).toHaveCount(0)
@@ -376,7 +377,7 @@ try {
   await owner.locator('.tree-name').filter({hasText:'大厅'}).click()
   await quality(9)
   await expect.poll(()=>rates(owner),{timeout:15000}).toContain(128000)
-  await expect(guest.locator('.details > p.hint')).toContainText('128 kbps')
+  await expect(guest.locator('.channel-hero')).toContainText('128 kbps')
   await connected(guest)
   expect(await captures(guest)).toBe(count)
   console.log('Music profile and mute retention verified')

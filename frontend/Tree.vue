@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { nextTick, computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {chatImage} from './chat'
 import {audio,gate,monitor} from './voice'
 import {denoise,type Model} from './denoise'
@@ -9,6 +9,9 @@ import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, MicOff, PhoneOff, Volume2 } from 'lucide-vue-next'
 import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines, MessageSquare, Send, ImagePlus } from 'lucide-vue-next'
 import AudioProfile from './AudioProfile.vue'
+import MemberAvatar from './MemberAvatar.vue'
+import ChannelLandscape from './ChannelLandscape.vue'
+import { Menu, X, Sun, Moon, Users, Network, Sparkles } from 'lucide-vue-next'
 import VoiceLinks, {type LinkReport} from './VoiceLinks.vue'
 import {publishOptions,type Profile} from './profile'
 type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
@@ -60,6 +63,7 @@ const rows = computed(() => {
   return visible
 })
 const nickname = ref(''), password = ref(''), selected = ref(''), destination = ref(0)
+const view=ref<'chat'|'members'|'links'>('chat'), channelDrawer=ref(false)
 const busy = ref(false), status = ref(''), target = computed(() => snapshot.value.members.find(m => m.id === selected.value))
 let token = ''
 async function request<T>(endpoint: string, body?: object): Promise<T> {
@@ -622,10 +626,27 @@ onMounted(()=>window.addEventListener('pagehide',exitPage))
 onUnmounted(()=>{window.removeEventListener('pagehide',exitPage);hangup()})
 const menu=ref<{x:number;y:number}|null>(null)
 const focusChannel=computed(()=>node.value??current.value)
+const displayChannel=computed(()=>view.value==='chat'?current.value:snapshot.value.channels.find(c=>c.id===target.value?.channel)??focusChannel.value)
+watch(()=>me.value?.channel,()=>{view.value='chat';channelDrawer.value=false})
+watch(()=>me.value?.admin,admin=>{if(!admin&&view.value==='links')view.value='chat'})
+watch(channelDrawer,open=>{if(open)void nextTickFocus()})
+async function nextTickFocus(){await nextTick();document.querySelector<HTMLButtonElement>('aside .drawer-close')?.focus()}
+function trapDrawer(e:KeyboardEvent){
+ if(!channelDrawer.value||!window.matchMedia('(max-width:720px)').matches)return
+ const buttons=Array.from((e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex="0"]')).filter(b=>b.getClientRects().length)
+ const first=buttons[0],last=buttons[buttons.length-1]
+ if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}
+ else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}
+}
+async function showChat(){view.value='chat';await nextTick();if(chatLog.value)chatLog.value.scrollTop=chatLog.value.scrollHeight}
+function closeDrawer(){channelDrawer.value=false;document.querySelector<HTMLButtonElement>('.open-channels')?.focus()}
+onMounted(()=>window.addEventListener('keydown',closeDrawerOnEscape))
+onUnmounted(()=>window.removeEventListener('keydown',closeDrawerOnEscape))
+function closeDrawerOnEscape(e:KeyboardEvent){if(e.key==='Escape'&&channelDrawer.value)closeDrawer()}
 const drag=ref(0), anchor=ref(-1), zone=ref('')
 const draggedMember=ref('')
 let expandTimer:number|undefined
-function select(id:number){closeTools();editing.value=id;menu.value=null}
+function select(id:number){closeTools();editing.value=id;menu.value=null;view.value='members'}
 function popup(e:MouseEvent){menu.value={x:Math.max(4,Math.min(e.clientX,innerWidth-210)),y:Math.max(4,Math.min(e.clientY,innerHeight-325))}}
 function resetDrag(){drag.value=0;draggedMember.value='';anchor.value=-1;zone.value='';clearTimeout(expandTimer)}
 function canDragMember(m:Member){return !!me.value?.admin&&me.value.id!==m.id}
@@ -678,7 +699,7 @@ function drop(e:DragEvent,id:number){
   return
  }
  over(e,id);if(drag.value!==id&&anchor.value===id)void place(zone.value,drag.value,id);else resetDrag()}
-function pick(m:Member){closeTools();selected.value=m.id;destination.value=m.channel;menu.value=null}
+function pick(m:Member){closeTools();selected.value=m.id;destination.value=m.channel;menu.value=null;view.value='members';channelDrawer.value=false}
 async function toggleMic(){
   const r=room
   if(!r||changingMic.value||me.value?.forced)return
@@ -705,7 +726,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
 <template>
 <div class="workspace desk" :data-theme="theme">
  <AudioProfile v-if="me?.admin" ref="editor" :save="saveAudio"/>
- <header class="top"><div class="brand"><span class="mark"><AudioLines :size="21"/></span>QuietZone</div><span>{{me?.name || '未加入'}} {{me?.admin?' · 管理员':''}}</span><button @click="openSettings"><Settings2/>设置</button></header>
+ <header class="top"><button class="open-channels icon-button" aria-label="打开频道列表" :aria-expanded="channelDrawer" @click="channelDrawer=true"><Menu/></button><div class="brand"><span class="mark"><AudioLines :size="21"/></span>QuietZone</div><span class="top-account">{{me?.name || '未加入'}} {{me?.admin?' · 管理员':''}}</span><button class="theme-button icon-button" :aria-label="theme==='dark'?'切换浅色主题':'切换深色主题'" @click="theme=theme==='dark'?'light':'dark'"><Sun v-if="theme==='dark'"/><Moon v-else/></button><button @click="openSettings"><Settings2/>设置</button></header>
  <dialog ref="settings" class="preferences" aria-labelledby="settings-title">
   <div class="section-heading"><h2 id="settings-title">设置</h2><button @click="settings?.close()">完成</button></div>
  <section v-if="me?.admin">
@@ -760,18 +781,33 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
   <p role="alert">{{audioError}}</p><small>设置即时生效，保存在此浏览器。</small>
  </dialog>
  <div class="panes">
- <aside @scroll="dismiss">
+ <button v-if="channelDrawer" class="drawer-backdrop" aria-label="关闭频道列表" @click="closeDrawer"/>
+ <aside :class="{'drawer-open':channelDrawer}" @scroll="dismiss" @keydown.tab="trapDrawer">
+ <button class="drawer-close icon-button" aria-label="关闭频道列表" @click="closeDrawer"><X/></button>
  <div class="section-heading"><h2>频道</h2><span class="tag">{{snapshot.members.length}} / {{snapshot.maxUsers??'…'}}</span><button v-if="me?.admin" @click="edit('create',0)"><Plus/>新增频道</button></div>
  <div v-for="{channel:c,level,children} in rows" :key="c.id" class="branch" :style="{paddingLeft:Math.min(level*16,96)+'px'}">
  <div class="line" :class="[anchor===c.id?zone:'',{chosen:!target&&focusChannel?.id===c.id}]" @dragover="over($event,c.id)" @dragleave="depart($event,c.id)" @drop.prevent="drop($event,c.id)" @contextmenu.prevent="select(c.id);popup($event)">
  <button v-if="children" class="disclose" :aria-expanded="!collapsed.has(c.id)" :aria-label="'展开或折叠 '+c.name" @click="collapsed.has(c.id)?collapsed.delete(c.id):collapsed.add(c.id)"><ChevronRight v-if="collapsed.has(c.id)"/><ChevronDown v-else/></button><span v-else class="space"></span>
  <button class="tree-name" :draggable="!!me?.admin" @dragstart="drag=c.id;$event.dataTransfer?.setData('text/plain',String(c.id))" @dragend="resetDrag" @click="select(c.id)" @dblclick="change(c.id)" @keydown.enter.prevent="change(c.id)"><Headphones/>{{c.name}}</button>
  <button v-if="me?.admin" :title="'管理 '+c.name" @click="select(c.id)"><Settings2/></button></div>
- <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
+ <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/><MemberAvatar :name="m.name"/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
  </div>
  <div v-if="drag" class="rootzone" :class="{inside:anchor===0}" @dragover="over($event,0)" @drop.prevent="drop($event,0)">移到顶级</div>
  </aside>
- <section class="details" @scroll="dismiss">
+ <section class="details" :class="{'chat-view':view==='chat'&&!!me}" @scroll="dismiss">
+ <div v-if="me&&displayChannel" class="channel-hero">
+  <ChannelLandscape/>
+  <small class="hero-kicker">{{displayChannel.id===me.channel?'当前频道':'频道预览'}}</small>
+  <h1 v-if="view!=='members'||!target">{{displayChannel.name}}</h1><div v-else class="hero-name">{{displayChannel.name}}</div>
+  <p><Users/> {{snapshot.members.filter(m=>m.channel===displayChannel?.id).length}} 人在线 · Opus {{displayChannel.audio.kbps}} kbps</p>
+  <button v-if="me.admin" class="hero-quality" @click="editor?.open(displayChannel)"><Settings2/>频道音质</button>
+ </div>
+ <nav v-if="me" class="view-tabs" aria-label="频道视图">
+  <button :aria-pressed="view==='chat'" @click="showChat"><MessageSquare/>频道聊天</button>
+  <button :aria-pressed="view==='members'" @click="view='members'"><Users/>成员</button>
+  <button v-if="me.admin&&snapshot.voice" :aria-pressed="view==='links'" @click="view='links'"><Network/>语音连接</button>
+ </nav>
+ <div class="member-details" v-show="!me||view==='members'">
  <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24" required placeholder="请输入昵称"></label><label>服务器或管理员口令（未设置可留空）<input type="password" v-model="password"></label><small v-if="snapshot.voice">加入后自动连接语音，首次使用请允许麦克风权限。</small><button class="primary" :disabled="busy||!validNickname">加入</button></form></template>
  <template v-else-if="target"><span class="label">成员详情</span><h1>{{target.name}}</h1><p>{{target.admin?'管理员':'访客'}} · {{snapshot.channels.find(c=>c.id===target?.channel)?.name}}</p>
  <p v-if="target.id!==me.id&&target.channel===me.channel&&active">{{routes.has(target.id)?'P2P 直连':'SFU 优先或等待音轨'}}</p>
@@ -779,27 +815,27 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="me.admin&&target.id!==me.id" @click="moderate(target)">{{target.forced?'解除闭麦':'强制闭麦'}}</button>
  <button v-if="me.admin&&target.id!==me.id" @click="policy(target)">{{target.blocked?'允许直连':'禁止直连'}}</button>
  <form v-if="me.admin&&target.id!==me.id" @submit.prevent="move"><label>目标频道<select v-model="destination"><option v-for="r in rows" :key="r.channel.id" :value="r.channel.id">{{r.channel.name}}</option></select></label><button :disabled="destination===target.channel">移动</button></form></template>
- <template v-else-if="focusChannel"><span class="label">频道详情 · {{snapshot.channels.find(c=>c.id===focusChannel?.parent)?.name??'顶级'}}</span><h1>{{focusChannel.name}}</h1>
+ <template v-else-if="focusChannel"><span class="label">频道详情 · {{snapshot.channels.find(c=>c.id===focusChannel?.parent)?.name??'顶级'}}</span>
  <p class="hint">Opus · {{focusChannel.audio.level?`第 ${focusChannel.audio.level} 档`:'自定义'}} · {{focusChannel.audio.kbps}} kbps · {{focusChannel.audio.music?'音乐':'语音'}} · {{focusChannel.audio.stereo?'双声道':'单声道'}}{{focusChannel.inherit?' · 跟随父频道':''}}</p>
- <button v-if="me.admin" @click="editor?.open(focusChannel)"><Settings2/>频道音质</button>
+
  <button v-if="focusChannel.id!==me.channel" class="primary" @click="change(focusChannel.id)"><Headphones/>进入频道</button>
  <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
  <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}</button></template>
- <p role="alert">{{editError||status}}</p>
- <VoiceLinks v-if="me?.admin&&snapshot.voice&&(target||focusChannel||current)"
+ </div><p v-if="editError||status" role="alert">{{editError||status}}</p>
+ <VoiceLinks v-if="me?.admin&&snapshot.voice&&view==='links'&&(target||focusChannel||current)"
    :key="target?.channel??focusChannel?.id??current?.id" :focus="target?.id"
    :members="snapshot.members.filter(m=>m.channel===(target?.channel??focusChannel?.id??current?.id))"
    :reports="linkReports" :name="snapshot.channels.find(c=>c.id===(target?.channel??focusChannel?.id??current?.id))?.name??''"/>
- <section v-if="current" class="channel-chat" @paste="transferImage" @dragover.prevent @drop="transferImage" aria-labelledby="channel-chat-heading">
- <h2 id="channel-chat-heading"><MessageSquare/> 频道聊天 <span class="hint">· {{current.name}}</span></h2>
+ <section v-if="current" v-show="view==='chat'" class="channel-chat" @paste="transferImage" @dragover.prevent @drop="transferImage" aria-labelledby="channel-chat-heading">
+ <h2 id="channel-chat-heading" class="sr-only">频道聊天 · {{current.name}}</h2>
  <p v-if="!online" role="status">正在重连实时服务，离线消息不会补发。若持续失败，请检查 /api/events 反向代理。</p>
  <dialog ref="preview" class="preview" @click="preview?.close()" @close="picture=''"><img v-if="picture" :src="'data:image/jpeg;base64,'+picture" alt="图片预览"><button>关闭</button></dialog>
  <div ref="chatLog" class="chat-log" role="log" aria-label="频道消息">
  <p v-if="!chatMessages.length" class="hint">暂无消息</p>
- <article v-for="msg in chatMessages" :key="msg.id" class="chat-message">
+ <article v-for="msg in chatMessages" :key="msg.id" class="chat-message"><MemberAvatar :name="msg.name"/><div class="message-content">
  <div><b>{{msg.name}}</b> <time :datetime="msg.at">{{formatChatTime.format(new Date(msg.at))}}</time></div>
  <button class="photo" v-if="msg.image" @click="picture=msg.image;preview?.showModal()"><img :src="'data:image/jpeg;base64,'+msg.image" :alt="msg.name+' 发送的图片'"></button>
- <p v-else>{{msg.text}}</p>
+ <p v-else>{{msg.text}}</p></div>
  </article>
  </div>
  <form @submit.prevent="sendChat()">
@@ -813,10 +849,12 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <p v-if="chatError" role="alert">{{chatError}}</p>
  </section>
  </section></div>
- <footer><div><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{snapshot.voice?audioState:'语音服务未启用'}}<span v-if="noiseState"> · {{noiseState}}</span></div></div>
+ <footer><span class="connection-icon" :class="{connected:audioState==='已连接语音'}"><AudioLines/></span><div class="footer-state"><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{snapshot.voice?audioState:'语音服务未启用'}}<span v-if="noiseState"> · {{noiseState}}</span></div></div>
+ <button v-if="active" class="footer-model" @click="openSettings"><Sparkles/>{{{off:'AI 关闭',rn:'RNNoise',gt:'GTCRN',dp:'DPDFNet'}[useModel]}}</button>
+ <button class="footer-volume" @click="openSettings" aria-label="调节播放音量"><Volume2/>{{outputVolume}}%</button>
  <button v-if="active&&playbackBlocked" @click="resumePlayback"><Volume2/>启用播放</button>
  <button v-if="active" :disabled="me?.forced||changingMic||audioState!=='已连接语音'" @click="toggleMic"><MicOff v-if="muted"/><Mic v-else/>{{me?.forced?'管理员已闭麦':muted?'取消静音':'静音'}}</button>
- <button :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
+ <button class="voice-disconnect" :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
  <div v-if="menu" class="popup" :style="{left:menu.x+'px',top:menu.y+'px'}">
  <template v-if="target"><button @click="change(target.channel)"><Headphones/>进入所在频道</button><button v-if="me?.admin&&target.id!==me.id" @click="moveHere(target.id)">移到我的频道</button></template>
  <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button @click="editor?.open(node)">频道音质</button><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
@@ -853,3 +891,4 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
 .desk .channel-chat form{display:flex;gap:8px;margin-top:8px}
 .channel-chat input{min-width:0}.channel-chat button{white-space:nowrap}
 </style>
+<style src="./refresh.css"></style>
