@@ -1,5 +1,11 @@
 # 验证进度 · 2026-12-20
 
+## 2026-12-22 · 修复成员提示音播报队列
+
+- `frontend/notify.ts` 改为模块内先进先出队列：`speakChinese` 只入队，当前 utterance 触发 `end`/`error` 后才启动下一条；移除每次播报前的 `speechSynthesis.cancel()`，不再截断正在播放的上一句。浏览器暂停时先 `resume`，单条构造或启动异常会跳过并继续下一条。
+- `tests/channels.mjs` 更新语音替身：模拟 `end` 事件并统计 `cancel` 调用；另外直接转译 `notify.ts`，断言连续三次播报只启动第一条、每条结束后依次推进、错误后继续下一条，且 `cancel` 调用数为 0。原有成员进入/离开、开关关闭静默和刷新持久化断言保留。
+- 本地 `npm ci`、`npm run build`、`go test ./...`、`bash tests/check.sh`、`node tests/channels.mjs` 通过。无头测试仍使用语音替身，真实设备连续播报听感待验证。
+
 ## 2026-12-22 · 成员进出中文语音提示
 
 - `frontend/notify.ts` 使用浏览器 `speechSynthesis`，以 `zh-CN` 播报当前频道内其他成员的「昵称 进入频道」或「昵称 离开频道」。自己的加入、换频道和首次快照不播报；离开当前频道后由快照差异产生进入或离开。断线或重连时先重置基线，避免恢复快照时批量播报。

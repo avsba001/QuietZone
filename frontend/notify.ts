@@ -13,17 +13,52 @@ export function preloadSpeech() {
   } catch {}
 }
 
-export function speakChinese(text: string) {
-  if (!speechSupported() || !text) return
+// FIFO speech queue: never cancel the utterance that is currently playing.
+const speechQueue: string[] = []
+let speaking = false
+let currentUtterance: SpeechSynthesisUtterance | undefined
+
+function playNext() {
+  if (speaking) return
+  const text = speechQueue.shift()
+  if (text === undefined) return
+  if (!speechSupported()) {
+    speechQueue.length = 0
+    return
+  }
+  const synth = speechSynthesis
+  let utterance: SpeechSynthesisUtterance
   try {
-    const synth = speechSynthesis
-    const utterance = new SpeechSynthesisUtterance(text)
+    utterance = new SpeechSynthesisUtterance(text)
     utterance.lang = 'zh-CN'
     const voices = synth.getVoices()
     utterance.voice = voices.find(v => v.lang === 'zh-CN') ?? voices.find(v => /^zh/i.test(v.lang)) ?? null
-    synth.cancel()
+  } catch {
+    queueMicrotask(playNext)
+    return
+  }
+  const finish = () => {
+    if (currentUtterance !== utterance) return
+    currentUtterance = undefined
+    speaking = false
+    playNext()
+  }
+  utterance.onend = finish
+  utterance.onerror = finish
+  speaking = true
+  currentUtterance = utterance
+  try {
+    if (synth.paused) synth.resume()
     synth.speak(utterance)
-  } catch {}
+  } catch {
+    finish()
+  }
+}
+
+export function speakChinese(text: string) {
+  if (!speechSupported() || !text) return
+  speechQueue.push(text)
+  playNext()
 }
 
 function cleanName(name: string) {

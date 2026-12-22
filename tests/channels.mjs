@@ -35,8 +35,12 @@ try {
       Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: FakeUtterance, configurable: true })
       Object.defineProperty(window, 'speechSynthesis', {
         value: {
-          speak(u) { window.__spoken.push({ text: u.text, lang: u.lang }) },
-          cancel() {},
+          paused: false,
+          speak(u) {
+            window.__spoken.push({ text: u.text, lang: u.lang })
+            setTimeout(() => u.onend?.(), 0)
+          },
+          cancel() { window.__cancelled = (window.__cancelled || 0) + 1 },
           resume() {},
           getVoices() { return [] },
         },
@@ -317,6 +321,42 @@ try {
   await expect.poll(()=>guest.evaluate(()=>[window.talking,window.openGate])).toEqual([false,false])
   expect(await guest.evaluate(()=>window.cleanup())).toEqual([.35,'ended','ended',false])
   await guest.getByText('完成',{exact:true}).click()
+  await guest.route('**/test-notify.js*',route=>route.fulfill({
+    contentType:'text/javascript',
+    body:ts.transpile(readFileSync('frontend/notify.ts','utf8'),{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022})
+  }))
+  const queue=await guest.evaluate(async()=>{
+    const spoken=[],events=[]
+    let cancelled=0,last
+    const original=window.speechSynthesis
+    const synth={
+      paused:false,resume(){},getVoices(){return []},
+      cancel(){cancelled++},
+      speak(u){spoken.push(u.text);last=u}
+    }
+    Object.defineProperty(window,'speechSynthesis',{value:synth,configurable:true})
+    try{
+      const {speakChinese}=await import('/test-notify.js?queue=1')
+      const snap=()=>events.push([...spoken,cancelled])
+      speakChinese('甲 进入频道');speakChinese('乙 离开频道');speakChinese('丙 进入频道');snap()
+      last.onend();snap()
+      last.onend();snap()
+      last.onend();snap()
+      speakChinese('丁 进入频道');snap()
+      last.onerror();speakChinese('戊 离开频道');snap()
+    }finally{
+      Object.defineProperty(window,'speechSynthesis',{value:original,configurable:true})
+    }
+    return events
+  })
+  expect(queue).toEqual([
+    ['甲 进入频道',0],
+    ['甲 进入频道','乙 离开频道',0],
+    ['甲 进入频道','乙 离开频道','丙 进入频道',0],
+    ['甲 进入频道','乙 离开频道','丙 进入频道',0],
+    ['甲 进入频道','乙 离开频道','丙 进入频道','丁 进入频道',0],
+    ['甲 进入频道','乙 离开频道','丙 进入频道','丁 进入频道','戊 离开频道',0],
+  ])
   await expect(guest.locator('h1')).toHaveText('连接服务器')
   await guest.evaluate(()=>{
     const media=navigator.mediaDevices

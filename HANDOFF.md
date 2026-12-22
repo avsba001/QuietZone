@@ -4,6 +4,8 @@
 
 `frontend/notify.ts` 定义 `VoiceAnnouncements`，根据 `/api/events` 的成员快照差异，用 `speechSynthesis`（`zh-CN`）播报当前频道内其他成员的进入和离开。只在当前频道内提示；自己的加入、切换频道以及首次基线不播报；`closeEvents` 时重置基线，避免重连快照批量播报。不依赖服务端事件类型。
 
+`speakChinese` 使用模块内先进先出队列，上一条 utterance 的 `end`/`error` 事件触发后才播下一条，不调用 `speechSynthesis.cancel()`，避免连续提示互相打断。
+
 设置弹层中的「成员进出时语音播报」保存在 `quietzone.settings.v1` 的 `announce` 字段，默认开启。用户点击加入时预热语音引擎；环境不支持 TTS 时静默降级。测试替身下的断言和待验证项见 PROGRESS.md。
 
 ## 管理员语音连接和网页标题
