@@ -5,6 +5,8 @@
 - `frontend/notify.ts` 改为模块内先进先出队列：`speakChinese` 只入队，当前 utterance 触发 `end`/`error` 后才启动下一条；移除每次播报前的 `speechSynthesis.cancel()`，不再截断正在播放的上一句。浏览器暂停时先 `resume`，单条构造或启动异常会跳过并继续下一条。
 - `tests/channels.mjs` 更新语音替身：模拟 `end` 事件并统计 `cancel` 调用；另外直接转译 `notify.ts`，断言连续三次播报只启动第一条、每条结束后依次推进、错误后继续下一条，且 `cancel` 调用数为 0。原有成员进入/离开、开关关闭静默和刷新持久化断言保留。
 - 本地 `npm ci`、`npm run build`、`go test ./...`、`bash tests/check.sh`、`node tests/channels.mjs` 通过。无头测试仍使用语音替身，真实设备连续播报听感待验证。
+- 已上线正式服务器：提交 `a0dcef1` 推送到 `main`，GitHub Actions [50980067898](https://github.com/avsba001/QuietZone/actions/runs/50980067898) 的 `test`、`channels`、`publish` 均成功；GHCR amd64 镜像摘要 `sha256:29938faef059d2112835bc70eeb5b6547c7801b2b68459587bb673b81cdfa26a`。部署前备份到 `/opt/quietzone/backups/before-a0dcef1.tWw5m8`，仅重建 `lab`（容器 `25bee173…`），`sfu`、`stun` 未重启。
+- 正式环境 `check.sh` 通过；外网 `tree-ui.mjs` 摘要与本机构建 `F896FD6C…` 一致，Playwright 外网回归聊天正常，双端语音 3.5 秒入站 RTP 增量 95/95。正式环境真实连续语音听感仍待人工验证。
 
 ## 2026-12-22 · 成员进出中文语音提示
 
