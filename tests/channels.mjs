@@ -27,6 +27,24 @@ try {
     }
   })
   for (const page of [admin, guest]) {
+    await page.addInitScript(() => {
+      window.__spoken = []
+      class FakeUtterance {
+        constructor(text) { this.text = text; this.lang = ''; this.voice = null }
+      }
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: FakeUtterance, configurable: true })
+      Object.defineProperty(window, 'speechSynthesis', {
+        value: {
+          speak(u) { window.__spoken.push({ text: u.text, lang: u.lang }) },
+          cancel() {},
+          resume() {},
+          getVoices() { return [] },
+        },
+        configurable: true,
+      })
+    })
+  }
+  for (const page of [admin, guest]) {
     page.setDefaultTimeout(6000)
     await page.goto(url)
     const joinButton=page.getByRole('button',{name:'加入',exact:true})
@@ -39,8 +57,11 @@ try {
     await expect(page.locator('footer strong')).toHaveText('大厅')
   }
   for(const page of [admin,guest])await expect(page).toHaveTitle('quietzone 频道树')
+  await expect.poll(()=>admin.evaluate(()=>window.__spoken)).toContainEqual({text:'Guest 进入频道',lang:'zh-CN'})
+  expect(await guest.evaluate(()=>window.__spoken)).toEqual([])
   await guest.getByRole('button',{name:'设置'}).click()
   await expect(guest.getByRole('button',{name:'保存标题'})).toHaveCount(0)
+  await expect(guest.getByLabel('成员进出时语音播报')).toBeChecked()
   await guest.getByRole('button',{name:'完成'}).click()
   await admin.getByRole('button',{name:'设置'}).click()
   await admin.getByRole('textbox',{name:'标题',exact:true}).fill('QuietZone <测试大厅>')
@@ -152,9 +173,17 @@ try {
   admin.once('dialog', d => d.accept())
   await admin.getByTitle('删除频道').click()
   await expect(guest.getByText('Changed')).toHaveCount(0)
+  await admin.getByRole('button',{name:'设置'}).click()
+  await admin.getByLabel('成员进出时语音播报').uncheck()
+  await admin.getByRole('button',{name:'完成'}).click()
+  await admin.evaluate(()=>window.__spoken=[])
   await guest.locator('.disclose').click()
   await guest.locator('.tree-name').filter({hasText:'讨论室'}).dblclick()
   await expect(admin.locator('.branch').filter({hasText:'讨论室'}).locator('.tree-member')).toHaveText('Guest')
+  expect(await admin.evaluate(()=>window.__spoken)).toEqual([])
+  await admin.getByRole('button',{name:'设置'}).click()
+  await admin.getByLabel('成员进出时语音播报').check()
+  await admin.getByRole('button',{name:'完成'}).click()
   const member = admin.locator('.tree-member').filter({hasText:'Guest'})
   await expect(member).toHaveAttribute('draggable','true')
   await expect(admin.locator('.tree-member').filter({hasText:'Owner'})).toHaveAttribute('draggable','false')
@@ -175,8 +204,15 @@ try {
   await admin.getByLabel('目标频道').selectOption('4')
   await admin.getByText('移动',{exact:true}).click()
   await expect(guest.locator('footer strong')).toHaveText('协作室')
+  await admin.evaluate(()=>window.__spoken=[])
+  await admin.getByLabel('目标频道').selectOption('1')
+  await admin.getByText('移动',{exact:true}).click()
+  await expect(guest.locator('footer strong')).toHaveText('大厅')
+  await expect.poll(()=>admin.evaluate(()=>window.__spoken)).toContainEqual({text:'Guest 进入频道',lang:'zh-CN'})
+  await admin.evaluate(()=>window.__spoken=[])
   await guest.getByText('退出',{exact:true}).click()
   await expect(admin.locator('.tree-member')).toHaveCount(1)
+  await expect.poll(()=>admin.evaluate(()=>window.__spoken)).toContainEqual({text:'Guest 离开频道',lang:'zh-CN'})
   await guest.getByLabel('昵称').fill('Renamed')
   await guest.getByText('加入',{exact:true}).click()
   await admin.locator('.tree-member').filter({hasText:'Renamed'}).click()
@@ -198,6 +234,7 @@ try {
   await guest.getByRole('button',{name:'设置'}).click()
   await expect(guest.getByLabel('本页消息上限')).toHaveValue('10')
   await guest.getByLabel('外观').selectOption('light')
+  await guest.getByLabel('成员进出时语音播报').uncheck()
   await guest.getByRole('slider',{name:/播放音量/}).fill('35')
   await expect(guest.getByLabel('麦克风音量')).toHaveValue('100')
   await guest.getByLabel('麦克风音量').fill('150')
@@ -212,6 +249,7 @@ try {
   await expect(guest.getByLabel('AI 降噪')).toHaveValue('off')
   await expect(guest.getByLabel('允许 P2P 直连')).not.toBeChecked()
   await expect(guest.getByLabel('外观')).toHaveValue('light')
+  await expect(guest.getByLabel('成员进出时语音播报')).not.toBeChecked()
   await expect(guest.getByLabel('麦克风音量')).toHaveValue('150')
   await expect(guest.getByRole('slider',{name:/播放音量/})).toHaveValue('35')
   await expect(guest.getByLabel('触发阈值')).toHaveValue('-33')

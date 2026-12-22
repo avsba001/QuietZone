@@ -14,12 +14,16 @@ import ChannelLandscape from './ChannelLandscape.vue'
 import { Menu, X, Sun, Moon, Users, Network, Sparkles } from 'lucide-vue-next'
 import VoiceLinks, {type LinkReport} from './VoiceLinks.vue'
 import {publishOptions,type Profile} from './profile'
+import {VoiceAnnouncements,preloadSpeech} from './notify'
 type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
 const editor=ref<InstanceType<typeof AudioProfile>>()
 type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean;forced:boolean;muted:boolean;moderation:number;pref?:string }
 type ChatMessage = {id:number;image:string;name:string;text:string;at:string}
 type Snapshot = { channels: Channel[]; members: Member[]; self: string; maxUsers?: number; voice?: boolean; revision:number;epoch?:number;images?:boolean;title?:string }
 const state = ref<Snapshot>({ channels: [], members: [], self: '', revision:0 })
+const announce=ref(true)
+const announcer=new VoiceAnnouncements(announce.value)
+watch(announce,on=>{announcer.enabled=on})
 const snapshot=computed<Snapshot>({
  get:()=>state.value,
  set:next=>{
@@ -27,6 +31,7 @@ const snapshot=computed<Snapshot>({
    if(next.self!==state.value.self||next.revision>=state.value.revision)state.value=next
  }
 })
+watch(snapshot,s=>announcer.update(s.members,s.self,s.members.find(m=>m.id===s.self)?.channel))
 const defaultTitle='quietzone 频道树'
 watch(()=>snapshot.value.title,title=>{document.title=title||defaultTitle},{immediate:true})
 const titleDraft=ref('')
@@ -96,6 +101,7 @@ try{nickname.value=localStorage.getItem('quietzone.nickname')||''}catch{}
 const validNickname=computed(()=>/[^\s\p{Cc}\p{Cf}\p{M}\u2800\u3164]/u.test(nickname.value))
 function join() {
   if(!validNickname.value)return
+  preloadSpeech()
   if(snapshot.value.voice)try{audio()}catch{/* Allow text chat without Web Audio. */}
   return run(async () => {
     const name=nickname.value.trim()
@@ -168,6 +174,7 @@ watch(()=>chatMessages.value.at(-1)?.id,()=>{
 },{flush:'post'})
 
 function closeEvents(){
+ announcer.reset()
  window.clearTimeout(retry)
  const old=socket
  socket=undefined;online.value=false;sendingChat.value=false
@@ -356,6 +363,7 @@ try{
  suppression.value=saved.suppression!==false
  if(Number.isInteger(saved.volume)&&saved.volume>=0&&saved.volume<=100)outputVolume.value=saved.volume
  theme.value=saved.theme==='light'?'light':'dark'
+ announce.value=saved.announce!==false
  if(typeof saved.input==='string')input.value=saved.input
  if(sinkAvailable&&typeof saved.output==='string')output.value=saved.output
 }catch{}
@@ -447,8 +455,8 @@ async function setOutput(player:HTMLMediaElement){
  updateLevels()
  if(sinkAvailable)try{await player.setSinkId(output.value)}catch{audioError.value='播放设备不可用，请选择系统默认设备'}
 }
-watch([micVolume,vad,threshold,input,output,theme,allowDirect,outputVolume,model,echo,gain,suppression],()=>{
- try{localStorage.setItem(storageKey,JSON.stringify({...config(),direct:allowDirect.value,volume:outputVolume.value,input:input.value,output:output.value,theme:theme.value,model:model.value,echo:echo.value,gain:gain.value,suppression:suppression.value}))}catch{audioError.value='浏览器不允许记住设置'}
+watch([micVolume,vad,threshold,input,output,theme,allowDirect,outputVolume,model,echo,gain,suppression,announce],()=>{
+ try{localStorage.setItem(storageKey,JSON.stringify({...config(),direct:allowDirect.value,volume:outputVolume.value,input:input.value,output:output.value,theme:theme.value,model:model.value,echo:echo.value,gain:gain.value,suppression:suppression.value,announce:announce.value}))}catch{audioError.value='浏览器不允许记住设置'}
 })
 watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('audio[data-qz-voice]').forEach(setOutput))
 const routes=ref(new Set<string>())
@@ -776,6 +784,10 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
    <label><input type="checkbox" v-model="allowDirect" :disabled="mobile||me?.blocked"> 允许 P2P 直连</label>
    <p class="hint">{{mobile?'移动端仅通过服务器转发。':me?.blocked?'管理员已禁止你直连。':'双方开启后优先直连，可能向对方暴露公网 IP。直连失败时由服务器转发。'}}</p>
    <p>{{active?`直连 ${routes.size} 人 · 保留 SFU 连接`:'未连接语音'}}</p>
+  </fieldset>
+  <fieldset><legend>成员提示音</legend>
+   <label><input type="checkbox" v-model="announce"> 成员进出时语音播报</label>
+   <small>使用浏览器中文语音，仅播报当前频道内其他成员的进入和离开。</small>
   </fieldset>
   <label>外观<select v-model="theme"><option value="dark">深色</option><option value="light">浅色</option></select></label>
   <p role="alert">{{audioError}}</p><small>设置即时生效，保存在此浏览器。</small>
