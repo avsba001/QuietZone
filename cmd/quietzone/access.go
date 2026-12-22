@@ -6,7 +6,10 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +18,123 @@ import (
 
 // Private fields stay out of both the HTTP and WebSocket snapshots.
 type credential struct{ salt, hash string }
+
+const (
+	passwordAttemptLimit  = 5
+	passwordAttemptWindow = time.Minute
+)
+
+type passwordThrottle struct {
+	start time.Time
+	count int
+}
+
+func throttleAddress(ip netip.Addr) string {
+	ip = ip.Unmap()
+	if ip.Is6() {
+		if prefix, err := ip.Prefix(64); err == nil {
+			return prefix.String()
+		}
+	}
+	return ip.String()
+}
+
+func parseRemoteAddress(remote string) (netip.Addr, bool) {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ip.Unmap(), true
+}
+
+func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var proxies []netip.Prefix
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(item); err == nil {
+			proxies = append(proxies, prefix.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("invalid trusted proxy %q", item)
+		}
+		addr = addr.Unmap()
+		proxies = append(proxies, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return proxies, nil
+}
+
+func isTrustedProxy(addr netip.Addr, trusted []netip.Prefix) bool {
+	for _, prefix := range trusted {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) throttleKey(r *http.Request) string {
+	peer, ok := parseRemoteAddress(r.RemoteAddr)
+	if !ok {
+		return r.RemoteAddr
+	}
+	if !isTrustedProxy(peer, a.trustedProxies) {
+		return throttleAddress(peer)
+	}
+	var chain []string
+	for _, header := range r.Header.Values("X-Forwarded-For") {
+		for _, item := range strings.Split(header, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				chain = append(chain, item)
+			}
+		}
+	}
+	// Walk from the rightmost hop: entries left of it may be client-supplied.
+	for i := len(chain) - 1; i >= 0; i-- {
+		addr, ok := parseRemoteAddress(chain[i])
+		if !ok {
+			return throttleAddress(peer)
+		}
+		if i == 0 || !isTrustedProxy(addr, a.trustedProxies) {
+			return throttleAddress(addr)
+		}
+	}
+	return throttleAddress(peer)
+}
+
+// Caller holds a.Mutex, so concurrent attempts and the count update are serialized.
+// Successful verification still consumes the slot, so knowing one password cannot reset the client budget.
+func (a *app) reservePasswordAttempt(key string, now time.Time) bool {
+	if a.passwordThrottles == nil {
+		a.passwordThrottles = make(map[string]passwordThrottle)
+	}
+	if len(a.passwordThrottles) > 256 {
+		for candidate, entry := range a.passwordThrottles {
+			if now.Sub(entry.start) >= passwordAttemptWindow {
+				delete(a.passwordThrottles, candidate)
+			}
+		}
+	}
+	entry := a.passwordThrottles[key]
+	if entry.start.IsZero() || now.Sub(entry.start) >= passwordAttemptWindow {
+		entry = passwordThrottle{start: now}
+	}
+	if entry.count >= passwordAttemptLimit {
+		a.passwordThrottles[key] = entry
+		return false
+	}
+	entry.count++
+	a.passwordThrottles[key] = entry
+	return true
+}
 
 func derive(password, salt string) (string, error) {
 	key, err := pbkdf2.Key(sha256.New, password, []byte(salt), 600000, 32)
@@ -191,15 +311,10 @@ func (a *app) authorizeSwitch(w http.ResponseWriter, r *http.Request, key string
 		http.Error(w, "请输入频道密码", 403)
 		return false
 	}
-	if time.Since(s.passwordWindow) >= time.Minute {
-		s.passwordWindow = time.Now()
-		s.passwordAttempts = 0
-	}
-	if s.passwordAttempts >= 5 {
+	if !a.reservePasswordAttempt(a.throttleKey(r), time.Now()) {
 		http.Error(w, "尝试次数过多，请稍后重试", 429)
 		return false
 	}
-	s.passwordAttempts++
 	sec := findChannel(a.channels, source).secret
 	epoch := s.epoch
 	hash, ok := a.compute(w, key, s, password, sec.salt)
@@ -215,7 +330,6 @@ func (a *app) authorizeSwitch(w http.ResponseWriter, r *http.Request, key string
 		http.Error(w, "频道密码错误", 403)
 		return false
 	}
-	s.passwordAttempts = 0
 	if remember {
 		raw := randomID()
 		digest := sha256.Sum256([]byte(raw))

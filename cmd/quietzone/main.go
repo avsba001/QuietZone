@@ -10,6 +10,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -44,28 +45,28 @@ type member struct {
 }
 
 type session struct {
-	passwordAttempts int
-	passwordWindow   time.Time
-	linkReport       *linkReport
-	lastChat         time.Time
-	live             *liveSocket
-	epoch            uint64
-	direct           *directSocket
-	mobile           bool
-	voiceRevision    uint64
+	linkReport    *linkReport
+	lastChat      time.Time
+	live          *liveSocket
+	epoch         uint64
+	direct        *directSocket
+	mobile        bool
+	voiceRevision uint64
 	member
 	seen time.Time
 }
 
 type app struct {
-	title    string
-	pin      string
-	images   bool
-	revision uint64
-	chatID   uint64
-	db       *sql.DB
-	nextID   int
-	media    *mediaConfig
+	title             string
+	pin               string
+	images            bool
+	revision          uint64
+	chatID            uint64
+	db                *sql.DB
+	nextID            int
+	media             *mediaConfig
+	passwordThrottles map[string]passwordThrottle
+	trustedProxies    []netip.Prefix
 	sync.Mutex
 	channels []channel
 	sessions map[string]*session
@@ -375,6 +376,11 @@ func main() {
 		a.pin = os.Getenv("PIN")
 	}
 	a.maxUsers = *maxUsers
+	proxies, err := parseTrustedProxies(os.Getenv("QUIETZONE_TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	a.trustedProxies = proxies
 	if url := os.Getenv("QUIETZONE_LIVEKIT_URL"); url != "" {
 		a.media = &mediaConfig{url, os.Getenv("LIVEKIT_API_KEY"), os.Getenv("LIVEKIT_API_SECRET")}
 		if a.media.key == "" || len(a.media.secret) < 32 || !(strings.HasPrefix(url, "wss://") || strings.HasPrefix(url, "ws://127.0.0.1:")) {

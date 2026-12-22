@@ -1,11 +1,12 @@
 # 验证进度 · 2026-12-22
 
-## 2026-12-22 · 第二阶段频道密码（基于 12d9e9b，本地未推送）
+## 2026-12-22 · 第二阶段频道密码（基于 12d9e9b，PR #7）
 
 - 新增管理员密码设置、服务端换频道校验、SQLite 独立权限表、可撤销的 180 天浏览器授权、多层继承及锁图标和密码对话框。保留公开大厅与现有入房、图文、语音及管理流程。未修改播报队列。
-- Go 1.25.5 下 go test ./...、go test -race ./...、go vet ./... 通过。TestChannelAccess 使用内存 SQLite 旧版 channel_order，检查重启加载、API 拒绝、偏好 ID 相同但无授权、伪造 Cookie、改密撤销、管理员移动、继承换父级、快照保密和 P2P 绑定及 LiveKit 令牌失效。
+- Go 1.25.5 下 go test ./...、go test -race ./...、go vet ./... 通过。TestChannelAccess 使用内存 SQLite 旧版 channel_order，检查重启加载、API 拒绝、偏好 ID 相同但无授权、伪造 Cookie、改密撤销、管理员移动、继承换父级、快照保密和 P2P 绑定及 LiveKit 令牌失效。以下限流修订后本轮重跑 go test ./...、go vet ./... 通过，未重跑 -race。
+- 审查发现原限流按会话计数，重新 /api/join 即清零。现改为应用锁内按客户端地址维护一分钟、五次窗口：重新加入、换会话、成功验证都不清零；IPv4 按单地址、IPv6 按 /64 归并；只有直连地址命中 QUIETZONE_TRUSTED_PROXIES 时才读取 X-Forwarded-For，并从右向左取首个不可信地址。access_throttle_test.go 覆盖重新加入与新会话持续 429、不同客户端独立、成功不清零、窗口到期、IPv6 /64 归并、可信代理和不可信来源伪造头；前端及浏览器流程未改。
 - npm ci、npm run build、bash tests/check.sh 和 node tests/channels.mjs 通过。Playwright 下载站返回 403，改用 npm 的 @sparticuz/chromium 无头浏览器，未修改项目依赖。两个浏览器上下文覆盖错密留在原频道、记住后刷新重新登录、改密再弹窗，以及已有图文和播报替身回归。
-- 下一步待批准后推送并检查 CI。上线前在测试环境用数据库副本演练升级，验证真实 HTTPS、两台设备、LiveKit 实际断流和 P2P 通话。未接触正式数据库，未发布镜像或部署。
+- 修订已推送到 PR #7 的 feat/channel-password 分支，待 CI 与仓库所有者审核。上线前在测试环境用数据库副本演练升级，验证真实 HTTPS、两台设备、LiveKit 实际断流和 P2P 通话。未接触正式数据库，未发布镜像或部署。
 
 ## 2026-12-22 · 修复成员提示音播报队列
 
