@@ -5,7 +5,9 @@
 - `frontend/notify.ts` 使用浏览器 `speechSynthesis`，以 `zh-CN` 播报当前频道内其他成员的「昵称 进入频道」或「昵称 离开频道」。自己的加入、换频道和首次快照不播报；离开当前频道后由快照差异产生进入或离开。断线或重连时先重置基线，避免恢复快照时批量播报。
 - `Tree.vue` 在加入点击时预热语音引擎，在设置弹层新增「成员进出时语音播报」本地开关，默认开启并随现有设置记忆。浏览器不支持 TTS 时静默降级。未改动服务端接口或成员状态推送。
 - 本地 Go 1.27.5（ProjectDesk 自带）、npm ci、npm run build、go test ./...、bash tests/check.sh、node tests/channels.mjs 通过。双 Chromium 用测试替身断言 `Guest 进入频道`、管理员移动后 `Guest 进入频道`、退出后 `Guest 离开频道`、`zh-CN` 语言标记、开关关闭后不播报以及刷新后保持关闭。
-- 本轮无头验证使用语音替身，未验证真实系统中文语音包听感、浏览器自动播放拦截差异、多人同时变更时的播报顺序；Windows/Linux 实际设备听感和正式环境部署未验证。异常断线成员由服务端 45 秒过期后移除，离开播报可能延后。
+- 本轮无头验证使用语音替身，未验证真实系统中文语音包听感、浏览器自动播放拦截差异、多人同时变更时的播报顺序。异常断线成员由服务端 45 秒过期后移除，离开播报可能延后。
+- 2026-12-22 已上线正式服务器：提交 `bee97bf` 推送到 `main`，GitHub Actions [50967898127](https://github.com/avsba001/QuietZone/actions/runs/50967898127) 的 `test`、`channels`、`publish` 均成功；GHCR amd64 镜像摘要 `sha256:fc973d28694d47a9494d4be405aa0800b6db83bf20f3bad0448467c5e3916855`。正式服务器 `/opt/quietzone` 先备份 compose、image-ids 和 SQLite 到 `backups/before-bee97bf.5xpsK8`，加载镜像后仅重建 `lab`（容器 `6d585f48…`），`sfu`、`stun` 未重建。
+- 正式环境 `check.sh` 通过（4 个频道、HTTPS 页面/脚本/模型来源 200、证书 IP 匹配、STUN 回环）；外网 `tree-ui.mjs` 摘要与本机构建 `DEB1A77F…` 一致，Playwright 外网回归聊天正常，双端语音 3.5 秒入站 RTP 增量 94/94，路径为公网 UDP。正式环境真实中文语音听感和长时间通话仍待人工验证。
 
 ## 2026-12-21 · 频道界面更新
 
