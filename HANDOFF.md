@@ -1,12 +1,12 @@
 # QuietZone 开发交接
 
-## 动态公网 IPv4 与免 Git 部署（待审）
+## 动态公网 IPv4 与免 Git 部署（PR #11 已合并）
 
 独立使用 deploy/compose.yaml，人工与 AI 说明见 deploy/README.md 和 deploy/AI-DEPLOY.md。仓库部署用 start.sh 和根目录 compose.yaml。两种方式可手动指定 PUBLIC_IP 或设置 auto。自动模式需要配套新版应用镜像。公网 IP 和域名不参与用户认证。
 
 应用的 cmd/quietzone/public_ip.go 通过三个 IPv4 HTTPS 来源取多数结果。每 5 分钟探测，失败保留缓存，冷启动无缓存时每 30 秒重试。runtime/public-ip 是单独共享的地址文件，sfu 只读。deploy/sfu-entrypoint.sh 通过 --node-ip 把有效地址交给 LiveKit，变化时重启中继进程。修改脚本须同步独立 Compose 中转义过的内嵌脚本，并跑 tests/compose-standalone.sh。DOMAIN 为已有域名，DNS 更新交给外部 DDNS。
 
-## 部署端口（待审）
+## 部署端口（PR #11 已合并）
 
 新装可单独使用 deploy/compose.yaml 和本地 .env，详见 deploy/README.md。默认 profile 通过 extends 选择 SELF_SIGNED=true 或 false，仅运行 lab、sfu。旧仓库部署与免 Git 部署配置独立。start.sh 也支持 SELF_SIGNED，省略时保留已有模式。start.sh 通过 WEB_PORT、MEDIA_TCP_PORT、MEDIA_UDP_PORT 指定本机端口，未指定沿用已有配置。详见 README 的 NAT 示例。媒体端口变化时通过 private/.recreate-sfu 标记重建，失败后下次启动重试。不得将 private 下的配置或标记提交到仓库。
 
