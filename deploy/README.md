@@ -1,6 +1,6 @@
 # QuietZone 单文件 Docker Compose 部署
 
-适用于 Linux Docker Engine 和 Docker Compose v2.24.4 及以上。仅需 [compose.yaml](compose.yaml) 和本机生成的 `.env`，无需 Git、源码、编译、start.sh 或额外的 Nginx 容器。默认运行 lab 和 sfu 两个服务。请使用默认 profile，不要开启 template 或全部 profiles。
+适用于 Linux Docker Engine 和 Docker Compose v2.24.4 及以上。仅需 [compose.yaml](compose.yaml) 和本机生成的 `.env`，无需 Git、源码、编译或额外的 Nginx 容器。默认运行 lab 和 sfu 两个服务。请使用默认 profile，不要开启 template 或全部 profiles。
 
 [AI 部署任务书](AI-DEPLOY.md)
 
@@ -99,5 +99,3 @@ server {
 ## 4. 修改与更新
 
 修改 .env 后运行 `docker compose config --quiet && docker compose up -d`。更新镜像执行 `docker compose pull && docker compose up -d`。配置变化可能中断通话，提前通知成员。备份时停止写入，保存 .env、compose.yaml、data/ 和 tls/。
-
-本方案面向新装，不会读取旧部署的 private/lab.env 或 private/livekit.yaml。旧实例保留原部署方式即可。若迁移，先停服备份，手动对应旧口令、密钥、端口和自定义设置，并保留原 data/ 和 tls/。不要同时启动两套实例使用同一数据库。

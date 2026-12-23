@@ -8,7 +8,7 @@
 
 ## 单文件 Docker Compose 部署（推荐新装）
 
-需要 Linux Docker Engine 和 Docker Compose v2.24.4+。只需 [deploy/compose.yaml](deploy/compose.yaml)（保存为部署目录下的 `compose.yaml`）和同目录的 `.env`，无需 Git、源码、编译、start.sh 或额外 Nginx 容器；默认仅启动 QuietZone 和 LiveKit。完整说明、NAT/DDNS、反代和验收见 [单文件部署教程](deploy/README.md)，交给服务器 AI 的任务书见 [deploy/AI-DEPLOY.md](deploy/AI-DEPLOY.md)。
+需要 Linux Docker Engine 和 Docker Compose v2.24.4+。只需 [deploy/compose.yaml](deploy/compose.yaml)（保存为部署目录下的 `compose.yaml`）和同目录的 `.env`，无需 Git、源码、编译或额外 Nginx 容器；默认仅启动 QuietZone 和 LiveKit。完整说明、NAT/DDNS、反代和验收见 [单文件部署教程](deploy/README.md)，交给服务器 AI 的任务书见 [deploy/AI-DEPLOY.md](deploy/AI-DEPLOY.md)。
 
 ```bash
 mkdir -p /opt/quietzone && cd /opt/quietzone
@@ -96,20 +96,11 @@ docker compose logs --tail 30 lab sfu
 | RNNOISE_MODEL_URL / GTCRN_MODEL_URL / DPDFNET_MODEL_URL | 可选，默认空 | 自定义模型 HTTPS 来源（同下方 CDN 说明） |
 | QUIETZONE_TAG | 默认 latest | 固定 QuietZone 镜像 tag |
 
-### 与旧仓库脚本 `private/lab.env` 的区别
-
-`private/lab.env` 属于旧的仓库脚本部署（`start.sh`），不是单文件 Compose 的配置文件，两者不要复制混用。变量分层如下，没有同名异义冲突：
-
-- 单文件 `.env` 是 Compose 输入，不是应用直接读取的环境文件：`PUBLIC_IP` 生成容器的 `QZ_PUBLIC_IP` 和 `HOSTS`，`SELF_SIGNED` 映射为 `QUIETZONE_TLS=auto/proxy`，`WEB_PORT` 映射为 `QUIETZONE_LISTEN`，`QZ_ADMIN`/`QZ_PIN`/`QZ_SECRET` 映射为 `ADMIN`/`PIN`/`SECRET`，`MEDIA_*` 写入 LiveKit 配置。直接在 `.env` 写 `QUIETZONE_TLS`、`QUIETZONE_LISTEN`、`HOSTS`、`ADMIN`、`PIN`、`SECRET`、`QZ_PUBLIC_IP` 不会生效。
-- 旧仓库脚本部署通过 `start.sh` 的命令行前缀传入 `PUBLIC_IP`、`DOMAIN`、`SELF_SIGNED`、`WEB_PORT`、`MEDIA_TCP_PORT`、`MEDIA_UDP_PORT`，再写入 `private/lab.env`（`HOSTS`、`QZ_PUBLIC_IP`、`DOMAIN`、`QUIETZONE_LISTEN`、`QUIETZONE_TLS`、`ADMIN`、`PIN`、`SECRET` 等）和 `private/livekit.yaml`。旧仓库根目录 `.env` 只供 Compose 插值（如 `QUIETZONE_TAG`）。
-- 同名同义可直接使用：`STUN`、`QUIETZONE_DISABLE_P2P`、`QUIETZONE_TAG`、`RNNOISE_MODEL_URL`、`GTCRN_MODEL_URL`、`DPDFNET_MODEL_URL`。`DOMAIN` 含义相同，但旧仓库脚本应通过命令前缀设置并由 `start.sh` 同步写入 `HOSTS`。凭据名不同：单文件 `.env` 用 `QZ_ADMIN`/`QZ_PIN`/`QZ_SECRET`，旧 `private/lab.env` 用 `ADMIN`/`PIN`/`SECRET`。
-- 兼容性限制：`QZ_PUBLIC_IP=auto` 时 `QUIETZONE_TLS` 只允许 `auto`、`custom` 或 `proxy`；`disabled` 与自动探测冲突，会拒绝启动；`proxy` 必须绑定 `127.0.0.1`。单文件模板由 `SELF_SIGNED` 生成合法组合，旧仓库脚本由 `start.sh` 写入合法组合。
-
-单文件部署的 `SELF_SIGNED=false` 已自动设置 `QUIETZONE_TRUSTED_PROXIES=127.0.0.1`（可用同名 `.env` 覆盖）。反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。反代部署时确保 `QUIETZONE_TRUSTED_PROXIES` 覆盖真实代理来源，否则所有用户会共用代理地址的频道密码尝试额度。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口。
+`SELF_SIGNED=false` 时模板自动设置 `QUIETZONE_TRUSTED_PROXIES=127.0.0.1`（可在 `.env` 中同名覆盖）。反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。确保 `QUIETZONE_TRUSTED_PROXIES` 覆盖真实代理来源，否则所有用户会共用代理地址的频道密码尝试额度。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口。
 
 ## 自定义降噪模型 CDN
 
-单文件部署在部署目录 `.env` 中配置；旧仓库脚本在 `private/lab.env` 中配置（变量名相同）。只需填写要外置的模型；未配置或留空的模型仍从容器下载。
+单文件部署在部署目录 `.env` 中配置三个完整的 HTTPS 下载地址。只需填写要外置的模型；未配置或留空的模型仍从容器下载。
 
 ```dotenv
 RNNOISE_MODEL_URL=https://cdn.example.com/quietzone/rn.wasm
