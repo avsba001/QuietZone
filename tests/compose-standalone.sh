@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp deploy/sfu-entrypoint.sh deploy/compose.yaml "$tmp"
 cd "$tmp"
-unset COMPOSE_PROFILES WEB_PORT MEDIA_TCP_PORT MEDIA_UDP_PORT SELF_SIGNED QUIETZONE_TRUSTED_PROXIES
+unset COMPOSE_PROFILES WEB_PORT MEDIA_TCP_PORT MEDIA_UDP_PORT SELF_SIGNED QUIETZONE_TRUSTED_PROXIES STUN STUN_PORT
 unset RNNOISE_MODEL_URL GTCRN_MODEL_URL DPDFNET_MODEL_URL
 export RNNOISE_MODEL_URL=https://cdn.example.com/rn.wasm GTCRN_MODEL_URL=https://cdn.example.com/gt.onnx DPDFNET_MODEL_URL=https://cdn.example.com/dp.onnx
 export PUBLIC_IP=192.0.2.10 QZ_PIN=$(openssl rand -hex 8) QZ_ADMIN=$(openssl rand -hex 16) QZ_SECRET=$(openssl rand -hex 32)
@@ -13,8 +13,13 @@ render() {
  docker compose config --format json | node -e '
  const s=JSON.parse(require("fs").readFileSync(0)).services
  const assert=require("node:assert/strict")
- assert.deepEqual(Object.keys(s).sort(),["lab","sfu"])
+ assert.deepEqual(Object.keys(s).sort(),["lab","sfu","stun"])
  const lab=s.lab.environment, config=s.sfu.environment.LIVEKIT_CONFIG
+ const stun=s.stun, stunCmd=[].concat(stun.command||[]).join(" ")
+ assert.equal(stun.image,"coturn/coturn:4.19.2-alpine")
+ assert.ok(stunCmd.includes("--stun-only") && stunCmd.includes("--listening-port="+(process.env.STUN_PORT||"3478")))
+ assert.equal(lab.STUN,process.env.STUN===undefined?"local":process.env.STUN)
+ assert.equal(lab.STUN_PORT,process.env.STUN_PORT||"3478")
  const proxy=process.env.SELF_SIGNED==="false"
  assert.equal(lab.QUIETZONE_LISTEN,(proxy?"127.0.0.1":"")+":"+(process.env.WEB_PORT||8444))
  assert.equal(lab.QUIETZONE_TLS,proxy?"proxy":"auto")
@@ -43,5 +48,10 @@ export QUIETZONE_TRUSTED_PROXIES=10.1.2.3
 SELF_SIGNED=false render
 unset QUIETZONE_TRUSTED_PROXIES
 SELF_SIGNED=true render
+export STUN_PORT=3479 STUN=stun:stun.example.test:19302
+render
+export STUN=
+render
+unset STUN STUN_PORT
 if SELF_SIGNED=typo docker compose config --quiet 2>/dev/null; then exit 1; fi
 echo 'Standalone Compose checks passed'

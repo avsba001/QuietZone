@@ -83,6 +83,50 @@ func TestDynamicDomainStable(t *testing.T) {
 	}
 }
 
+func TestLocalStun(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "public-ip")
+	if err := os.WriteFile(path, []byte("8.8.8.8\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := publicIPFile
+	publicIPFile = path
+	t.Cleanup(func() { publicIPFile = old })
+	t.Setenv("QZ_PUBLIC_IP", "auto")
+	t.Setenv("QUIETZONE_STUN", "local")
+	t.Setenv("STUN_PORT", "3479")
+	if got := advertisedSTUN(); got != "stun:8.8.8.8:3479" {
+		t.Fatalf("local stun %q", got)
+	}
+	if err := os.WriteFile(path, []byte("1.1.1.1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := advertisedSTUN(); got != "stun:1.1.1.1:3479" {
+		t.Fatalf("changed local stun %q", got)
+	}
+	t.Setenv("STUN_PORT", "")
+	if got := advertisedSTUN(); got != "stun:1.1.1.1:3478" {
+		t.Fatalf("default stun port %q", got)
+	}
+	t.Setenv("STUN_PORT", "65536")
+	if got := advertisedSTUN(); got != "" {
+		t.Fatalf("invalid stun port accepted %q", got)
+	}
+	t.Setenv("STUN_PORT", "3478")
+	t.Setenv("QZ_PUBLIC_IP", "8.8.4.4")
+	if got := advertisedSTUN(); got != "stun:8.8.4.4:3478" {
+		t.Fatalf("fixed local stun %q", got)
+	}
+	t.Setenv("QUIETZONE_STUN", "stun:stun.example.com:19302")
+	if got := advertisedSTUN(); got != "stun:stun.example.com:19302" {
+		t.Fatalf("external stun %q", got)
+	}
+	t.Setenv("QUIETZONE_STUN", "")
+	if got := advertisedSTUN(); got != "" {
+		t.Fatalf("disabled stun %q", got)
+	}
+}
+
 func TestPublicAddressModes(t *testing.T) {
 	for _, tc := range []struct {
 		ip, domain string

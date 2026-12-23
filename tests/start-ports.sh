@@ -24,6 +24,7 @@ WEB_PORT=7881 reject 192.0.2.10
 test ! -e private/lab.env
 start 192.0.2.10
 ports :8444 7881 7882
+grep -qx STUN=local private/lab.env
 sed -i '/^QUIETZONE_LISTEN=/d;s/^PIN=$/PIN=existing/' private/lab.env
 grep -v '^QUIETZONE_LISTEN=' private/lab.env > values
 WEB_PORT=11266 start

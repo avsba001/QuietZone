@@ -2,13 +2,13 @@
 
 [![Container](https://github.com/avsba001/QuietZone/actions/workflows/container.yml/badge.svg)](https://github.com/avsba001/QuietZone/actions/workflows/container.yml)
 
-小范围自托管网页语音。默认 Docker 镜像运行 Go + Vue 3 频道版，使用 SQLite 保存频道和音质配置；LiveKit 作为第二个容器转发媒体。无需旧版 Node 镜像、Caddy、外部数据库或服务器 GPU。
+小范围自托管网页语音。默认 Docker 镜像运行 Go + Vue 3 频道版，使用 SQLite 保存频道和音质配置；LiveKit 作为媒体转发容器，内置 STUN（coturn）供 P2P 探测。无需旧版 Node 镜像、Caddy、外部数据库或服务器 GPU。
 
 [接手入口](AGENTS.md) · [技术交接](HANDOFF.md) · [验证进度](PROGRESS.md) · [模型来源](SOURCES.md)
 
 ## 单文件 Docker Compose 部署（推荐新装）
 
-需要 Linux Docker Engine 和 Docker Compose v2.24.4+。只需 [deploy/compose.yaml](deploy/compose.yaml)（保存为部署目录下的 `compose.yaml`）和同目录的 `.env`，无需 Git、源码、编译或额外 Nginx 容器；默认仅启动 QuietZone 和 LiveKit。完整说明、NAT/DDNS、反代和验收见 [单文件部署教程](deploy/README.md)，交给服务器 AI 的任务书见 [deploy/AI-DEPLOY.md](deploy/AI-DEPLOY.md)。
+需要 Linux Docker Engine 和 Docker Compose v2.24.4+。只需 [deploy/compose.yaml](deploy/compose.yaml)（保存为部署目录下的 `compose.yaml`）和同目录的 `.env`，无需 Git、源码、编译或额外 Nginx 容器；默认启动 QuietZone、LiveKit 和内置 STUN（coturn）。完整说明、NAT/DDNS、反代和验收见 [单文件部署教程](deploy/README.md)，交给服务器 AI 的任务书见 [deploy/AI-DEPLOY.md](deploy/AI-DEPLOY.md)。
 
 ```bash
 mkdir -p /opt/quietzone && cd /opt/quietzone
@@ -35,11 +35,11 @@ EOF_ENV
 )
 docker compose config --quiet && docker compose pull && docker compose up -d
 docker compose ps
-docker compose logs --tail 30 lab sfu
+docker compose logs --tail 30 lab sfu stun
 ```
 
 - `PUBLIC_IP=auto` 动态探测公网 IPv4，或改为真实入口 IPv4；`DOMAIN` 为已有域名，可留空，DDNS 需另行维护。
-- 三个端口默认 8444 / 7881 / 7882（以上示例为 11266 / 11267 / 11268）；均为宿主机实际监听端口，NAT 映射和防火墙按 `deploy/README.md` 配置，不要公开 7880/TCP。启动后访问 `https://入口IP:WEB_PORT/`。
+- 三个端口默认 8444 / 7881 / 7882（以上示例为 11266 / 11267 / 11268），内置 STUN 默认 UDP 3478（`STUN_PORT`）；均为宿主机实际监听端口，NAT 映射和防火墙按 `deploy/README.md` 配置，不要公开 7880/TCP。启动后访问 `https://入口IP:WEB_PORT/`。
 - `SELF_SIGNED=true` 自动管理自签 HTTPS；`SELF_SIGNED=false` 仅监听 127.0.0.1 供同机 Nginx 反代。`QZ_ADMIN`、`QZ_PIN`、`QZ_SECRET` 只保存在服务器 `.env`，禁止提交或公开。
 
 | 地址或端口（以示例端口为例） | 用途 |
@@ -49,6 +49,7 @@ docker compose logs --tail 30 lab sfu
 | https://入口IP:11266/probe-page | 浏览器回环、ICE 和 WSS 诊断 |
 | TCP 11266（WEB_PORT） | HTTPS、控制信令、LiveKit 信令代理 |
 | TCP 11267（MEDIA_TCP_PORT）/ UDP 11268（MEDIA_UDP_PORT） | LiveKit 媒体，NAT 按实际映射放行 |
+| UDP 3478（STUN_PORT，默认） | 内置 coturn STUN，供浏览器 P2P ICE 探测；防火墙需放行 |
 | 127.0.0.1:7880/TCP | LiveKit 内部 API，只允许本机访问 |
 
 
@@ -90,13 +91,14 @@ docker compose logs --tail 30 lab sfu
 | WEB_PORT | 默认 8444 | 应用本机监听端口，映射为 `QUIETZONE_LISTEN` |
 | MEDIA_TCP_PORT / MEDIA_UDP_PORT | 默认 7881 / 7882 | LiveKit 的 `rtc.tcp_port` / `rtc.udp_port` |
 | QZ_ADMIN / QZ_PIN / QZ_SECRET | 必填 | 分别映射为容器 `ADMIN` / `PIN` / `SECRET`；`QZ_SECRET` 同时用作 LiveKit `voicekey` |
-| STUN | 默认 `stun:stun.l.google.com:19302` | 传入 `STUN`；留空可关闭 STUN |
+| STUN | 默认 `local` | `local` 使用内置 STUN，按 `PUBLIC_IP` 或自动探测到的当前公网 IPv4 生成地址；填完整 `stun:host:port` 使用外部服务；留空关闭 |
+| STUN_PORT | 默认 3478 | 内置 coturn 的 UDP 监听端口，`STUN=local` 时用于生成 STUN 地址 |
 | QUIETZONE_DISABLE_P2P | 默认 0 | 设为 1 时全服禁用 P2P |
 | QUIETZONE_TRUSTED_PROXIES | 仅 `SELF_SIGNED=false`，默认 `127.0.0.1` | 可信反代 IP 或 CIDR，用于解析 `X-Forwarded-For` 做频道密码限流 |
 | RNNOISE_MODEL_URL / GTCRN_MODEL_URL / DPDFNET_MODEL_URL | 可选，默认空 | 自定义模型 HTTPS 来源（同下方 CDN 说明） |
 | QUIETZONE_TAG | 默认 latest | 固定 QuietZone 镜像 tag |
 
-`SELF_SIGNED=false` 时模板自动设置 `QUIETZONE_TRUSTED_PROXIES=127.0.0.1`（可在 `.env` 中同名覆盖）。反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。确保 `QUIETZONE_TRUSTED_PROXIES` 覆盖真实代理来源，否则所有用户会共用代理地址的频道密码尝试额度。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口。
+`SELF_SIGNED=false` 时模板自动设置 `QUIETZONE_TRUSTED_PROXIES=127.0.0.1`（可在 `.env` 中同名覆盖）。反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。确保 `QUIETZONE_TRUSTED_PROXIES` 覆盖真实代理来源，否则所有用户会共用代理地址的频道密码尝试额度。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口和 STUN UDP 端口。
 
 ## 自定义降噪模型 CDN
 

@@ -8,7 +8,7 @@
 
 ## 部署端口（PR #11 已合并）
 
-新装可单独使用 deploy/compose.yaml 和本地 .env，详见 deploy/README.md。默认 profile 通过 extends 选择 SELF_SIGNED=true 或 false，仅运行 lab、sfu。旧仓库部署与免 Git 部署配置独立。start.sh 也支持 SELF_SIGNED，省略时保留已有模式。start.sh 通过 WEB_PORT、MEDIA_TCP_PORT、MEDIA_UDP_PORT 指定本机端口，未指定沿用已有配置。详见 README 的 NAT 示例。媒体端口变化时通过 private/.recreate-sfu 标记重建，失败后下次启动重试。不得将 private 下的配置或标记提交到仓库。
+新装可单独使用 deploy/compose.yaml 和本地 .env，详见 deploy/README.md。默认 profile 通过 extends 选择 SELF_SIGNED=true 或 false，运行 lab、sfu、stun 三个服务；STUN 由内置 coturn 提供，`STUN=local` 按当前公网 IPv4 生成地址，默认 UDP 3478。旧仓库部署与免 Git 部署配置独立。start.sh 也支持 SELF_SIGNED，省略时保留已有模式。start.sh 通过 WEB_PORT、MEDIA_TCP_PORT、MEDIA_UDP_PORT 指定本机端口，未指定沿用已有配置。详见 README 的 NAT 示例。媒体端口变化时通过 private/.recreate-sfu 标记重建，失败后下次启动重试。不得将 private 下的配置或标记提交到仓库。
 
 ## 成员进出中文语音提示
 

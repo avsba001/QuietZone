@@ -84,7 +84,7 @@ func (a *app) directSignal(w http.ResponseWriter, r *http.Request) {
 		edge := randomID()
 		d.peers[edge] = p.direct
 		p.direct.peers[edge] = d
-		stun := os.Getenv("QUIETZONE_STUN")
+		stun := advertisedSTUN()
 		d.send(map[string]any{"edge": edge, "peer": p.ID, "offer": true, "stun": stun})
 		p.direct.send(map[string]any{"edge": edge, "peer": s.ID, "stun": stun})
 	}

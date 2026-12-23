@@ -13,12 +13,13 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 )
 
-const publicIPFile = "/run/quietzone/public-ip"
+var publicIPFile = "/run/quietzone/public-ip"
 
 var errNoAddress = errors.New("no public IPv4 consensus")
 
@@ -73,6 +74,46 @@ func publicIPv4(s string) bool {
 		}
 	}
 	return true
+}
+
+func currentPublicIPv4() string {
+	raw := strings.TrimSpace(os.Getenv("QZ_PUBLIC_IP"))
+	if raw != "auto" {
+		a, err := netip.ParseAddr(raw)
+		if err != nil || !a.Is4() || !a.IsGlobalUnicast() {
+			return ""
+		}
+		return a.String()
+	}
+	b, err := os.ReadFile(publicIPFile)
+	if err != nil {
+		return ""
+	}
+	ip := strings.TrimSpace(string(b))
+	if !publicIPv4(ip) {
+		return ""
+	}
+	return ip
+}
+
+func localSTUNAddress(ip, port string) string {
+	if port == "" {
+		port = "3478"
+	}
+	n, err := strconv.Atoi(port)
+	if ip == "" || err != nil || n < 1 || n > 65535 {
+		return ""
+	}
+	return "stun:" + net.JoinHostPort(ip, strconv.Itoa(n))
+}
+
+// Empty disables STUN; "local" uses the bundled coturn at the current public IPv4.
+func advertisedSTUN() string {
+	raw := strings.TrimSpace(os.Getenv("QUIETZONE_STUN"))
+	if raw != "local" {
+		return raw
+	}
+	return localSTUNAddress(currentPublicIPv4(), strings.TrimSpace(os.Getenv("STUN_PORT")))
 }
 
 var ipClient = &http.Client{

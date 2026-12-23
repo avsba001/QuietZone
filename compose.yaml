@@ -9,6 +9,12 @@ services:
       - ./runtime:/run/quietzone:ro
       - ./private/livekit.yaml:/etc/livekit.yaml:ro
     restart: unless-stopped
+  stun:
+    image: coturn/coturn:4.19.2-alpine
+    network_mode: host
+    entrypoint: ["/usr/bin/turnserver"]
+    command: ["-n","--stun-only","--no-tcp","--no-tls","--listening-ip=0.0.0.0","--listening-port=3478","--log-file=stdout","--pidfile=/tmp/turnserver.pid"]
+    restart: unless-stopped
   lab:
     image: ghcr.io/avsba001/quietzone:${QUIETZONE_TAG:-latest}
     network_mode: host
@@ -17,5 +23,5 @@ services:
       - ./data:/data
       - ./runtime:/run/quietzone
     env_file: ./private/lab.env
-    depends_on: [sfu]
+    depends_on: [sfu, stun]
     restart: unless-stopped

@@ -20,7 +20,7 @@ services:
     profiles: !override []
     network_mode: host
     restart: unless-stopped
-    depends_on: [sfu]
+    depends_on: [sfu, stun]
     volumes:
       - ./tls:/suite/tls
       - ./data:/data
@@ -32,11 +32,18 @@ services:
       ADMIN: "${QZ_ADMIN:?Set QZ_ADMIN}"
       PIN: "${QZ_PIN:?Set QZ_PIN}"
       SECRET: "${QZ_SECRET:?Set QZ_SECRET}"
-      STUN: "${STUN-stun:stun.l.google.com:19302}"
+      STUN: "${STUN-local}"
+      STUN_PORT: "${STUN_PORT:-3478}"
       QUIETZONE_DISABLE_P2P: "${QUIETZONE_DISABLE_P2P:-0}"
       RNNOISE_MODEL_URL: "${RNNOISE_MODEL_URL:-}"
       GTCRN_MODEL_URL: "${GTCRN_MODEL_URL:-}"
       DPDFNET_MODEL_URL: "${DPDFNET_MODEL_URL:-}"
+  stun:
+    image: coturn/coturn:4.19.2-alpine
+    network_mode: host
+    restart: unless-stopped
+    entrypoint: ['/usr/bin/turnserver']
+    command: ['-n','--stun-only','--no-tcp','--no-tls','--listening-ip=0.0.0.0','--listening-port=${STUN_PORT:-3478}','--log-file=stdout','--pidfile=/tmp/turnserver.pid']
   sfu:
     image: livekit/livekit-server:v1.14.1
     network_mode: host

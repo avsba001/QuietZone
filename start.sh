@@ -116,7 +116,7 @@ QUIETZONE_TLS=$mode
 SECRET=$secret
 PIN=
 ADMIN=$(openssl rand -hex 16)
-STUN=stun:stun.l.google.com:19302
+STUN=local
 CFG
  if [ "$mode" = proxy ]; then echo 'QUIETZONE_TRUSTED_PROXIES=127.0.0.1' >>private/lab.env; fi
 elif [ "${WEB_PORT+x}" ]; then
