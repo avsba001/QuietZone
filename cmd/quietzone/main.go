@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -344,7 +345,7 @@ const defaultMaxUsers = 10
 
 func main() {
 	addr := flag.String("listen", "127.0.0.1:8445", "loopback preview address")
-	file := flag.String("db", "private/channels.sqlite", "SQLite path")
+	file := flag.String("db", "data/preview.sqlite", "SQLite path")
 	maxUsers := flag.Int("max-users", defaultMaxUsers, "maximum concurrent users across all channels")
 	container := flag.Bool("container", false, "use deployment settings")
 	flag.Parse()
@@ -360,8 +361,10 @@ func main() {
 	if !*container && !strings.HasPrefix(*addr, "127.0.0.1:") {
 		log.Fatal("channel preview requires loopback")
 	}
-	if err := os.MkdirAll("private", 0700); err != nil {
-		log.Fatal(err)
+	if *file != ":memory:" && !strings.HasPrefix(*file, "file:") {
+		if err := os.MkdirAll(filepath.Dir(*file), 0700); err != nil {
+			log.Fatal(err)
+		}
 	}
 	db, err := sql.Open("sqlite", *file)
 	if err != nil {

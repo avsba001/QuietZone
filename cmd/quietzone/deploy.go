@@ -29,7 +29,7 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-// Keep the old Compose secrets and never silently drop an existing guest PIN.
+// Read Compose secrets and never silently drop an existing guest PIN.
 func containerEnv() error {
 	if err := validateAddressEnv(); err != nil {
 		return err

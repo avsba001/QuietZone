@@ -4,7 +4,7 @@
 
 唯一部署入口为根目录 `compose.yaml`，说明见 `DEPLOY.md` 和 `AI-DEPLOY.md`。只需 `compose.yaml` 与同目录 `.env`；支持手动指定 `PUBLIC_IP` 或设置 `auto`。自动模式需要配套新版应用镜像。公网 IP 和域名不参与用户认证。
 
-应用的 cmd/quietzone/public_ip.go 通过三个 IPv4 HTTPS 来源取多数结果。每 5 分钟探测，失败保留缓存，冷启动无缓存时每 30 秒重试。runtime/public-ip 是单独共享的地址文件，sfu 只读。根目录 sfu-entrypoint.sh 通过 --node-ip 把有效地址交给 LiveKit，变化时重启中继进程。修改脚本须同步 compose.yaml 中转义过的内嵌脚本，并跑 tests/compose-standalone.sh 和 tests/sfu-watch.sh。DOMAIN 为已有域名，DNS 更新交给外部 DDNS。
+应用的 cmd/quietzone/public_ip.go 通过三个 IPv4 HTTPS 来源取多数结果。每 5 分钟探测，失败保留缓存，冷启动无缓存时每 30 秒重试。runtime/public-ip 是单独共享的地址文件，sfu 只读。compose.yaml 内的 sfu.entrypoint 通过 --node-ip 把有效地址交给 LiveKit，变化时重启中继进程。修改脚本后跑 tests/compose-standalone.sh 和 tests/sfu-watch.sh。DOMAIN 为已有域名，DNS 更新交给外部 DDNS。
 
 ## 部署端口
 
@@ -39,9 +39,9 @@
 
 AFK、可选端到端加密（E2EE）尚未排期。Silero VAD 和项目许可证仍待决定。
 
-## 部署与分支 · 2026-12-13
+## 部署与分支
 
-Go 服务和 Vue 频道树是唯一应用入口。旧 Node 05a 单房间原型已从主分支清理，可从 Git 历史找回。frontend/room.css 仍由 tree.ts 引用。保留 /lab/ 和 /probe-page。旧版本部署记录详见 PROGRESS.md。
+Go 服务和 Vue 频道树是唯一应用入口。frontend/room.css 仍由 tree.ts 引用。保留 /lab/ 和 /probe-page。
 
 - Dockerfile 的 Node 阶段编译 frontend/tree.ts 和 Tree.vue，Go 阶段交叉编译 cmd/quietzone。最终镜像从 scratch 启动 /quietzone -container，使用文件系统中的前端和 AI 资源。模型由 prepare.sh 在 CI 中构建，手动构建先按 README 准备资源。
 - 部署服务为 lab、sfu、stun（host 网络）。tls/ 保存证书，data/ 保存 SQLite，runtime/ 共享 public-ip；.env 与运行时数据不提交。已有独立部署须自行确认数据库路径后停服备份导入，不要盲目替换。
@@ -88,18 +88,9 @@ POST /api/moderate 限管理员，mute / release 均撤销旧连接、递增语�
 
 部署管理员可在部署目录 `.env` 中分别设置 `RNNOISE_MODEL_URL`、`GTCRN_MODEL_URL`、`DPDFNET_MODEL_URL`。服务端提供无缓存的来源清单，CDN 源仅加入降噪 Worker 的 `connect-src`。浏览器直连 HTTPS CDN，拒绝重定向，以镜像内对应文件的 SHA-256 为准；留空走同源，不做失败回退。不要把运行库或通话音频迁到此下载路径。配置与 CORS 要求见 README。
 
-## 迁移前 Go 独立测试服记录 · 2026-12-13
+## 语音链路与验收
 
-- 独立测试服运行应用提交 `e6b4b94`；未替换正式环境。部署只重建 Go 应用，LiveKit 未重启，原有频道数据和证书保留。旧应用和前端文件已留回滚副本；使用环境现有配置，勿提交私有部署文件。
-- 频道聊天在 `cmd/quietzone/chat.go` 和 `frontend/Tree.vue`。仅当前频道可读写，随频道状态约每 1.5 秒刷新；每频道内存保留最近 50 条，进程重启清空。管理员拖拽移人复用现有移人接口。
-- 主动静音同步禁用共用发送轨并将门限输出置零，不改音量偏好。/api/events 同步会话 muted 标识，不能修改 forced。只在同频道且采集参数不变的管理权限切换时保留现有处理源，发布其克隆，断开或退出释放源；播放受限不再阻止静音。回声消除和自动增益可与 AI 同开；AI 与浏览器降噪不叠加。音乐模式绕过这些处理；手机和双声道仍不运行 AI。
-- 下一步：用两个真实设备和不同网络验证双向收音、静音与恢复、各模型听感和长时稳定性，以及公网 ICE 路径。HTTPS 与本地合成麦克风测试不代表这些项目已验收。
-
-
-通话 AI 首版：`frontend/denoise.ts` 复用 48 kHz AudioWorklet 与单线程 WASM Worker，输出一条音轨供 SFU 和 P2P 共用。桌面默认 DPDFNet，手机、音乐模式和双声道绕过。失败停止发布并提示静音，不回落到原始麦克风。Go 部署要随前端打包 `prepare.sh` 产出的模型和运行库，以及 `lab/audio.js`、`lab/engine.js`。下一步验证测试服资源与真实麦克风、长时负载和听感。
-
-频道音质：Go 端 cmd/quietzone/audio.go、SQLite channel_audio、管理员 POST /api/audio，前端 AudioProfile.vue、profile.ts、Tree.vue 和 direct.ts。修改生效时保留静音重连。音乐模式后续应默认绕过 AI 降噪；FEC 与带宽自适应仍由 WebRTC 协商，未实现独立开关。
-
-最新：Go 版已接入可选 P2P 与 SFU 回退。反代需转发 /api/direct 的 WebSocket Upgrade 并保留原始 Host。手机、禁用策略和关闭直连的客户端仅使用 SFU。管理员限制按会话生效。桌面每人最多 8 条；桌面首次使用默认开启，主动静音保留直连，管理员强制闭麦撤销直连。下一步跨网络验证、故障恢复冷却及通话降噪。
-
-最新：Go 对切换、移人、退出和过期发起 LiveKit RemoveParticipant，并按频道及身份版本校验信令。入口 /rtc 和 /rtc/ 必须转给 Go 并支持 WebSocket 升级；LiveKit API 仅允许后端访问，禁止客户端直连绕过校验。清退失败有限重试，非强一致。下一步测公网媒体路径及异常恢复。
+- 频道音质由 cmd/quietzone/audio.go 和 SQLite channel_audio 管理。修改后保留静音状态重连。FEC 与带宽自适应由 WebRTC 协商。
+- 通话降噪在浏览器执行，SFU 和 P2P 共用处理后的音轨。音乐模式绕过降噪。管理端强制闭麦时撤销直连。
+- 换频道、移人、退出或会话过期时，Go 调用 LiveKit RemoveParticipant，失败有限重试。反代须将 /rtc 和 /rtc/ 交给 Go 校验身份，LiveKit 管理 API 仅供后端访问。
+- 仍需跨网络双设备验证收音、静音恢复、模型听感、长时稳定性与 ICE 路径。

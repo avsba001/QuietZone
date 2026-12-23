@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cp sfu-entrypoint.sh compose.yaml "$tmp"
+cp compose.yaml "$tmp"
 cd "$tmp"
 unset COMPOSE_PROFILES WEB_PORT MEDIA_TCP_PORT MEDIA_UDP_PORT SELF_SIGNED QUIETZONE_TRUSTED_PROXIES STUN STUN_PORT
 unset RNNOISE_MODEL_URL GTCRN_MODEL_URL DPDFNET_MODEL_URL
@@ -34,9 +34,10 @@ render() {
  assert.equal(s.sfu.environment.QZ_PUBLIC_IP,process.env.PUBLIC_IP)
  assert.equal(lab.DOMAIN,process.env.DOMAIN||"")
  assert.ok(!config.includes("node_ip:"))
- const wrapper=require("fs").readFileSync("sfu-entrypoint.sh","utf8")
- const entry=s.sfu.entrypoint[2]
- assert.ok(entry===wrapper || entry.split("$$").join("$")===wrapper)
+ assert.deepEqual(s.sfu.entrypoint.slice(0,2),["/bin/sh","-c"])
+ const entry=s.sfu.entrypoint[2].split("$$").join("$")
+ require("child_process").execFileSync("sh",["-n"],{input:entry})
+ assert.ok(entry.includes("exec /livekit-server --node-ip"))
  assert.ok(s.sfu.volumes.some(v=>v.target==="/run/quietzone" && v.read_only))
  '
 }

@@ -1,55 +1,25 @@
 # 验证进度 · 2026-12-23
 
-## 2026-12-23 · 单文件 Compose 迁移至根目录并退役旧仓库入口
+## 2026-12-23 · 清理部署残留
 
-- 主部署文件全部移至仓库根目录：`deploy/compose.yaml` → `compose.yaml`，`deploy/README.md` → `DEPLOY.md`，`deploy/AI-DEPLOY.md` → `AI-DEPLOY.md`，`deploy/sfu-entrypoint.sh` → `sfu-entrypoint.sh`；删除 `deploy/` 目录。
-- 彻底退役旧仓库部署：删除旧根目录 `compose.yaml`、`start.sh`、`tests/start-ports.sh` 及无关的未跟踪 `compose.test.yaml`；移除 `sfu-entrypoint.sh` 和内嵌脚本的 `--config` 旧仓库分支、`.gitignore` 中旧 `/deploy/*` 规则及本地旧 `private/` 测试库；同步更新 README、DEPLOY、AI-DEPLOY、HANDOFF、`tests/check.sh`、`tests/compose-standalone.sh`、`tests/sfu-watch.sh` 引用。
-- 验证：`go test -count=1 ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；正式服务器 Docker Compose v5.8.1 临时渲染根目录 `compose.yaml`，确认 `lab`/`sfu`/`stun` 服务、`STUN=local` 默认、依赖关系及内嵌 SFU 脚本与根目录 `sfu-entrypoint.sh` 一致。未部署或修改正式服务器。
-
-## 2026-12-23 · 补齐一键部署内置 STUN 容器
-
-- 发现根目录 `compose.yaml` 与 `deploy/compose.yaml` 均未包含 STUN，P2P 默认依赖 Google STUN；正式服务器另行运行了 coturn，但一键部署会缺失该服务。
-- 两份 Compose 新增 `stun` 服务（`coturn/coturn:4.19.2-alpine`，仅 STUN，默认 UDP 3478；`deploy/compose.yaml` 支持 `STUN_PORT`），并将 `stun` 加入 `lab.depends_on`。`start.sh` 新装默认 `STUN=local`。
-- 应用支持 `STUN=local`：根据 `QZ_PUBLIC_IP` 固定值或动态模式 `runtime/public-ip` 当前地址与 `STUN_PORT`（默认 3478）生成 `stun:IP:PORT`；外部完整 URL 与留空关闭行为不变。新增 `TestLocalStun`，覆盖固定/自动地址、端口默认/非法值、外部地址和关闭。
-- 文档同步：主 README、`deploy/README.md`（三服务、STUN_PORT 防火墙与可选变量）、`deploy/AI-DEPLOY.md`、HANDOFF 更新。`tests/compose-standalone.sh` 断言三服务、默认 local、自定义/关闭 STUN 与端口；`tests/start-ports.sh` 检查新装 `STUN=local`。
-- 本地 `go test -count=1 ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；使用正式服务器 Docker Compose 渲染验证 `deploy/compose.yaml` 默认/自定义/关闭 STUN 及根目录 `compose.yaml` 三服务与依赖。GitHub Actions [51363176245](https://github.com/avsba001/QuietZone/actions/runs/51363176245) 的 `test`、`channels`、`publish` 全部成功。未部署或修改正式服务器（其已有 coturn STUN 与外部 `STUN` 配置）。
+- 根目录 compose.yaml 是唯一部署入口，包含应用、LiveKit 和 STUN。删除重复交接入口及独立 SFU 脚本。Docker 构建只接收指定的实验室资源。
+- Go 按数据库文件路径创建父目录。本地预览默认使用 data/preview.sqlite，容器继续使用 /data/channels.sqlite。
+- 本地 npm ci、npm run build、go test -count=1 ./...、go vet ./...、bash tests/check.sh、node tests/channels.mjs 通过。Compose v2.39.4 验证配置，模拟中继验证手动地址及自动换址。
+- 本机无 Docker 守护进程，待 CI 验证镜像构建和容器启动。未修改线上实例。
+- 迁移前的部署与验证明细见 [历史记录](https://github.com/avsba001/QuietZone/blob/a2b0add37fb95f00c0a05228c72cd9fd7973ea5a/PROGRESS.md)。
 
 ## 2026-12-23 · 正式服务器部署最新代码与 LiveKit 1.14.1
 
-- 正式服务器 `/opt/quietzone` 升级应用镜像到 `sha-f7600b4894dac149f6eb3aa6a7955b8f190a4d42`（PR #11 后端；合并后的文档提交 `169ec98` 不改变镜像），LiveKit 从 `v1.14.0` 升级到 `v1.14.1`。保持现有 Compose 结构、端口、证书、`private/lab.env` 与数据不变，未切换单文件部署，也未启用 `PUBLIC_IP=auto`。
+- 正式服务器 `/opt/quietzone` 升级应用镜像到 `sha-f7600b4894dac149f6eb3aa6a7955b8f190a4d42`（PR #11 后端；合并后的文档提交 `169ec98` 不改变镜像），LiveKit 从 `v1.14.0` 升级到 `v1.14.1`。保持现有 Compose 结构、端口、证书、环境配置 与数据不变，未切换单文件部署，也未启用 `PUBLIC_IP=auto`。
 - 部署前备份到 `backups/before-f7600b4.KrzUFv`（compose.yaml、image-ids.txt、images.txt、channels.sqlite）；加载镜像 ID：应用 `sha256:cc1a5da2575db5e1f53de81e975d74cf31162e59fe2e06e589c490213d3bc664`，LiveKit `sha256:ecf71e0aab7f679f5b249d24f6319f7312933556d93c15403ac9e0c38ad291ed`。仅重建 `lab` 和 `sfu`，`stun` 容器未重建。
 - `check.sh` 通过（4 个频道、HTTPS 页面/脚本/模型来源 200、证书 IP 匹配、STUN 回环）；LiveKit 启动日志确认版本 `1.14.1`、nodeIP `203.135.99.6`、TCP/UDP 媒体端口 `11267`。Playwright 外网回归聊天正常，3.5 秒双端入站 RTP 增量 92/88（149→241、198→286），本次候选对使用 TCP 11267 中继路径；UDP 外部路径未在本次回归中单独选中。
 
-## 2026-12-23 · 主 README 切换为单文件 Compose 主部署
-
-- 主 README 只保留单文件 Docker Compose 部署说明，删除旧仓库及 `private/lab.env` 相关说明；单文件 `.env` 变量表、操作步骤和单文件部署教程保持完整。
-- `deploy/compose.yaml` 同步透传 `RNNOISE_MODEL_URL`、`GTCRN_MODEL_URL`、`DPDFNET_MODEL_URL`，并支持 `QUIETZONE_TRUSTED_PROXIES` 覆盖（默认 `127.0.0.1`）；`tests/compose-standalone.sh` 增加断言，`deploy/README.md` 补充可选变量。
-- 本地 `go test ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；使用正式服务器 Docker Compose v5.8.1 临时渲染，验证模型 URL 透传、可信代理覆盖及非法 `SELF_SIGNED` 拒绝。未部署或修改正式服务器配置。
-
-## 2026-12-23 · LiveKit 镜像版本核对与更新
-
-- 核对上游：GitHub Releases/Tags、`git ls-remote` 与 Docker Hub 均无 `v1.15` / `v1.15.0`；官方最新稳定版为 `v1.14.1`（2026-12-16），`master` 源码版本也仍为 `1.14.1`。未采用不存在的 1.15 标签或 `master` 镜像。
-- `v1.14.1` 为补丁修复，无升级说明、配置项或协议破坏性变更；将 `compose.yaml` 与 `deploy/compose.yaml` 的 `livekit/livekit-server` 镜像从 `v1.14.0` 更新到 `v1.14.1`（Docker Hub 多架构索引摘要 `sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c`）。未更新客户端依赖、语音协议或固定 1.9.9 的 `tests/media.mjs` 测试二进制。
-- 本地 `go test ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过。未部署正式服务器，真实容器与双向语音待部署后验证。
-
 ## 2026-12-23 · 自动识别公网 IPv4 与手动地址（PR #11 已合并）
 
-- 已同步独立 Compose、仓库启动流程、人工及 AI 文档。缓存有效地址，不更改 .env、口令或频道数据。仅地址变化时重启 LiveKit 进程；按域名自签时证书保持不变，无域名时热加载新 IP 证书。
+- 已同步Compose、人工及 AI 文档。缓存有效地址，不更改 .env、口令或频道数据。仅地址变化时重启 LiveKit 进程；按域名自签时证书保持不变，无域名时热加载新 IP 证书。
 - go test ./...、go vet ./...、go test -race ./...、bash tests/check.sh、node tests/channels.mjs 通过。前端依赖和构建沿用本分支前一轮 npm ci 与 npm run build。测试通过替身验证三源表决、冷启动、无效缓存、证书、地址不变和变化时的中继行为。未向真实公网地址服务发起探测。
 - Compose v2.24.4 和 v2.39.4 验证了两份文档的初始化命令、凭据保护及 Compose 配置。通过模拟 Docker API 检查实际传递给中继的入口脚本，LiveKit v1.14.0 ports 命令确认媒体端口。没有 Docker daemon，真实 LiveKit 启动受 netlink 限制。待配套镜像发布后验证实际 NAT、DDNS 换址和语音恢复。
 - PR #11 合并提交 `7c6297b`；GitHub Actions [51298292689](https://github.com/avsba001/QuietZone/actions/runs/51298292689) 的 `test`、`channels`、`publish` 全部成功。合并前本地复跑 `go test ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；未部署正式服务器。
-
-## 2026-12-23 · 免 Git 部署及自签开关（PR #11 已合并）
-
-- 新增 deploy/compose.yaml 与教程，复用现有镜像，支持 Web、媒体 TCP/UDP 和 SELF_SIGNED。旧 start.sh 增加自动自签与同机反代切换。未更改正式服务器。
-- Compose v2.24.4、v2.39.4 渲染默认、自签、反代及非法值；真实 Go 程序载入渲染环境，11266 上自签 HTTPS 和 127.0.0.1 HTTP 均返回 200。启动脚本测试、go test ./...、bash tests/check.sh、node tests/channels.mjs 通过，Go 禁用 VCS 嵌入。
-- 当前环境无 Docker daemon。LiveKit 1.14.0 读取配置后因 netlink 权限受限未完成启动。容器启动、Nginx、NAT 和实际双向通话待验证。
-
-## 2026-12-23 · 自定义启动端口（PR #11 已合并）
-
-- 新装和已有实例都支持三个可选环境变量。保留原密钥、反代绑定地址和未指定端口。新增 tests/start-ports.sh 并接入 tests/check.sh。
-- go test ./...、npm ci、npm run build、bash tests/check.sh、node tests/channels.mjs 通过。工作树 VCS 信息读取失败，后两项以 GOFLAGS=-buildvcs=false 复测通过。使用 npm 无头 Chromium。
-- 模拟 Docker 命令，检查参数校验、部分更新、旧配置与中断重试。真实 Go 容器模式加载生成的配置，11266 自签 HTTPS 校验证书返回 200，解析 YAML 确认 TCP 11267 和 UDP 11268。未运行真实 Docker、LiveKit 和公网 NAT，待跨网验证。
 
 ## 2026-12-23 · 调整开发顺序
 
@@ -164,20 +134,9 @@ Go 测试覆盖标题权限、持久化和状态报告权限、失效。双 Chro
 - 本地 Linux 通过 npm ci、npm run build、go test ./...、bash tests/check.sh、node tests/wasm.cjs、sha256sum -c SHA256SUMS。tests/channels.mjs 指定本地 Chromium 通过，覆盖改昵称重入、音量与阈值记忆、管理员操作、离线合成波形、实时振荡器触发和停止、采集释放。
 - tests/media.mjs 加入直连中途强制闭麦、只听及手动恢复，已检查语法。本环境未完成 LiveKit 双端收发包与真机听感验证，下一步按 README 在可运行 LiveKit 的主机回归并实测手机。未修改部署主机。
 
-## 清理旧单房间原型
+## Go 频道版迁移
 
-- 删除旧 Node 服务、单房间前端、旧控制测试及其独占的 ws 副本。LiveKit 仅由 npm 依赖打包，不再额外下载 UMD 脚本。npm run build 直接构建频道树，Docker 和 CI 使用相同入口。
-- 合并资源回归到 tests/check.sh，覆盖 Go 首页、诊断页、降噪实验室、模型来源及缓存。保留共享样式、现行 Go 连接策略测试、部署配置与实际使用的第三方许可。
-- 本地 npm ci、Vue 类型检查与构建、Go 测试、HTTPS 资源回归、RNNoise、SHA256SUMS 和双 Chromium 频道流程通过。未更改用户服务器。下方涉及旧版命令的记录仅作历史参考。
-
-## Docker 默认入口切换为 Go + Vue
-
-- 代码 34f39bf、95ea166，容器测试修正 ce7f32e。工作流 [49125990886](https://github.com/avsba001/QuietZone/actions/runs/49125990886)。旧版 Node 05a 最后可回退标签 sha-9311a47b98fe9a4194905ff4e2375c0f7cfe27c6，已查 GHCR 标签列表。迁移没有登录用户主机，独立测试服记录仍是先前部署。
-- 三项任务均成功。匿名读取 latest 索引 sha256:699dda7e1082513ec4d3ff4a09a5b7f1aef306c07cede5f08e6074cd1e09264b，amd64 和 arm64 的入口均为 /quietzone，数据库参数均为 /data/channels.sqlite，revision 为 ce7f32e5c15dad48fd59f3f6a7989513c2074f45。
-- 本地 Go 1.25.5 的 go test ./...、go vet ./...、ARM64 交叉编译、Vue 编译和双 Chromium 频道回归通过。旧版 bash tests/check.sh 与 Go 版本 bash tests/go-assets.sh 均通过，覆盖 CDN 哈希与缓存。CI 重新准备模型、执行 RNNoise 测试并检查频道功能。
-- 在本地 Go 部署模式验证 auto 自签启动、重启后频道与证书保留、custom、disabled 和 proxy 模式启动；模拟旧版 OpenSSL 证书和密钥前后摘要相同。Chromium 打开首页、实验室、回环页并通过 WSS 探测。接入模拟上游验证 /rtc/v1 转发和两条 /api/direct 信令配对，不代表媒体已传通。
-- 首轮容器检查遇到宿主测试用户无法直接读取容器写出的证书，改为 docker cp 仅取公开证书。CI 实际启动 amd64 镜像，检查频道页、接口、模型、SQLite 文件与重启后证书不变。ARM64 仅检查构建和镜像元数据，没有实机运行。
-- 下一步按 README 升级测试主机，分别验证两台真实设备的 SFU、P2P、管理员禁用、跨房清退、麦克风及 AI 听感。再处理 HANDOFF.md 中的纯实时聊天、可选频道密码、自由麦和拖动阈值等产品需求。这次迁移没有实现这些功能。
+`be2b458` 加入 Go 频道树预览，`44f560a` 接入持久化和 LiveKit，`34f39bf` 将默认镜像切换到 Go + Vue，`5077ecf` 清理单房间原型。[多架构发布验证](https://github.com/avsba001/QuietZone/actions/runs/49125990886)。
 
 ## 历史记录
 
@@ -231,7 +190,7 @@ Windows 双 Chromium 合成麦克风 + 本机 LiveKit 1.9.9，node tests/media.m
 - Windows、Go 1.25、LiveKit 1.9.9 回环，两个 Chromium 上下文使用合成麦克风。`node tests/media.mjs`：同房入站音频 RTP 增量 19/32；一端静音切房，稳定后 2 秒增量 0/0；管理员移回后接收端增量 18，静音端未重新申请采集，解除静音后另一端增量 32。手动断开再切房没有自动重连。初测发现页面残留 audio 元素，现按应用绑定的轨道清理并结合 RTP 判断。未测真实公网、异常客户端、强制撤销和 P2P。Windows LiveKit 无 CPU 监控，不据此估算容量。
 - `go test ./...`、频道树构建、`node tests/channels.mjs` 和 `bash tests/check.sh` 通过。新增管理员拖拽改层级、循环保护、SQLite 重启测试、人数配置及角色回归。
 
-当前基线为 QuietZone 05a。接手先看 [HANDOFF.md](HANDOFF.md) 和 [README.md](README.md)。以下区分功能实现、实验观察和线上联调。
+
 
 ## Go 频道树首版
 
@@ -243,7 +202,6 @@ Windows 双 Chromium 合成麦克风 + 本机 LiveKit 1.9.9，node tests/media.m
 - 以下为此前记录：
 
 - Vue 构建通过，本机 HTTP 返回 SQLite 初始频道及父子关系。成员会话仅驻内存。浏览器交互与跨频道语音仍待验证。
-- 05a 的 tests/check.sh 本轮在本机 TLS 校验处停止。
 
 ## 已验证
 
@@ -278,13 +236,3 @@ RTF 不等于总 CPU 占用。DPDFNet 初始化约 17.14 秒，包含加载时�
 - 三种模型分别支持部署环境变量指定 HTTPS 文件 URL，留空保持同源。镜像内文件仍保留，用作默认来源及 CDN 完整性校验基准。
 - `bash tests/check.sh` 通过：真实 HTTPS 服务检查来源清单、两个 CDN 源与一个本地源的混合配置、源只加入 Worker CSP；模拟 Worker Fetch 验证三个文件来源及校验拒绝篡改内容。
 - 尚未验证公开 CDN 的实际 CORS 和浏览器推理。部署后用当前镜像的原始文件配置 CDN，检查网络面板中的实际下载来源，切换三个模型，并确认关闭配置后恢复同源。
-
-### 2026-12-13：Vue 房间界面
-
-- 首页改为 Vue 3 + TypeScript 单房间界面：加入、成员与线路状态、静音、恢复播放、退出和明暗主题。继续使用 05a 测试口令及媒体后端，未实现正式身份、频道树或通话内降噪。
-- Windows 本地 `npm run build` 和 `bash tests/check.sh` 通过，覆盖类型检查、HTTPS 首页与资源、既有信令策略和模型缓存回归。尚未验证真实浏览器画面及双端媒体通话。
-- 本机预览卡在加载提示：Vite 库模式保留了 `process.env.NODE_ENV`，浏览器无 `process`。构建时替换为生产常量，HTTPS 回归同时检查前端产物不再引用该变量。
-
-### 访客与本机预览
-
-- 新部署默认允许留空加入；已有部署可将 PIN 置空。本机预览不依赖麦克风、WebRTC 或 LiveKit，管理员仍由服务端鉴权。
