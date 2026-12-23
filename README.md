@@ -2,11 +2,11 @@
 
 [![Container](https://github.com/avsba001/QuietZone/actions/workflows/container.yml/badge.svg)](https://github.com/avsba001/QuietZone/actions/workflows/container.yml)
 
-小范围自托管网页语音。默认 Docker 镜像运行 Go + Vue 3 频道版，使用 SQLite 保存频道和音质配置；LiveKit 作为媒体转发容器，内置 STUN（coturn）供 P2P 探测。无需旧版 Node 镜像、Caddy、外部数据库或服务器 GPU。
+小范围自托管网页语音。默认 Docker 镜像运行 Go + Vue 3 频道版，使用 SQLite 保存频道和音质配置；LiveKit 作为媒体转发容器，内置 STUN（coturn）供 P2P 探测。无需外部数据库或服务器 GPU。
 
 [接手入口](AGENTS.md) · [技术交接](HANDOFF.md) · [验证进度](PROGRESS.md) · [模型来源](SOURCES.md)
 
-## 单文件 Docker Compose 部署（推荐新装）
+## 单文件 Docker Compose 部署
 
 需要 Linux Docker Engine 和 Docker Compose v2.24.4+。只需 [compose.yaml](compose.yaml)（保存到部署目录并保持文件名）和同目录的 `.env`，无需 Git、源码、编译或额外 Nginx 容器；默认启动 QuietZone、LiveKit 和内置 STUN（coturn）。完整说明、NAT/DDNS、反代和验收见 [部署教程](DEPLOY.md)，交给服务器 AI 的任务书见 [AI-DEPLOY.md](AI-DEPLOY.md)。
 
@@ -118,6 +118,6 @@ DPDFNET_MODEL_URL=https://cdn.example.com/quietzone/dpdfnet_baseline.onnx
 
 ## 开发与发布
 
-本机预览 go run ./cmd/quietzone 默认仅监听 127.0.0.1:8445。启用媒体需配置 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET。设 LIVEKIT_BIN 指向 LiveKit 1.9.9 后用 QUIETZONE_TEST_DENOISE=1 node tests/media.mjs 做本机回归。
+本机开发用 `go run ./cmd/quietzone`，默认仅监听 `127.0.0.1:8445`，数据库为 `data/preview.sqlite`。继续使用已有预览库时用 `-db 路径` 指定。Compose 仍使用容器内的 `/data/channels.sqlite`。启用媒体需配置 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET。设 LIVEKIT_BIN 指向 LiveKit 1.9.9 后用 QUIETZONE_TEST_DENOISE=1 node tests/media.mjs 做本机回归。
 
 GitHub Actions 的 channels 和 test 均通过后，启动实际 amd64 镜像检查，再发布 linux/amd64 和 linux/arm64。main 推送发布 latest，dev 分支推送发布 dev，v 开头的标签发布同名镜像，另有 sha-完整提交号。PR 只检查。latest 表示通过自动验证的主分支，公网音频验收状态见 PROGRESS.md。

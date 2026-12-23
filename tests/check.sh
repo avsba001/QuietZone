@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 for script in prepare.sh tests/container.sh; do bash -n "$script"; done
-sh -n sfu-entrypoint.sh tests/sfu-watch.sh
+for script in tests/sfu-watch.sh tests/compose-standalone.sh; do sh -n "$script"; done
 sh tests/sfu-watch.sh
 if docker compose version >/dev/null 2>&1; then sh tests/compose-standalone.sh; fi
 for f in lab/{audio,engine,ui,voice-gate}.js; do node --check "$f"; done
@@ -21,11 +21,13 @@ cp frontend/tree.html "$tmp/frontend/"
 cp voice-lab-03.html "$tmp/"
 export SECRET=$(openssl rand -hex 32) ADMIN=$(openssl rand -hex 16)
 export RNNOISE_MODEL_URL=https://rn.example.test/rn.wasm GTCRN_MODEL_URL=https://gt.example.test/model.onnx DPDFNET_MODEL_URL=
-(cd "$tmp"; exec ./quietzone -container -listen 127.0.0.1:8444) &
+(cd "$tmp"; exec ./quietzone -container -db state/db/channels.sqlite -listen 127.0.0.1:8444) &
 pid=$!
 for i in {1..100}; do [ -s "$tmp/tls/cert.pem" ] && break; sleep 0.1; done
 get(){ curl --retry 5 --retry-connrefused --cacert "$tmp/tls/cert.pem" -fsS "https://127.0.0.1:8444/$1" -o "$tmp/body"; }
 get ''; cmp frontend/tree.html "$tmp/body"
+test -s "$tmp/state/db/channels.sqlite"
+test ! -e "$tmp/private"
 get probe-page; cmp voice-lab-03.html "$tmp/body"
 get lab/; cmp lab/page.html "$tmp/body"
 for asset in voice-gate.js tree-ui.mjs tree-ui.css; do get "lab/$asset"; cmp "lab/$asset" "$tmp/body"; done

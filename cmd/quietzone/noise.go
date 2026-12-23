@@ -75,7 +75,7 @@ func registerNoise(mux *http.ServeMux) {
 			w.Header().Set("Cache-Control", "private,no-cache")
 			if name == "engine.js" {
 				w.Header().Set("Content-Security-Policy", "connect-src 'self' wss:"+origins+";")
-				// Preserve the 05a worker bootstrap response, independent of model ETags.
+				// Preserve the worker bootstrap response, independent of model ETags.
 				b, err := os.ReadFile("lab/engine.js")
 				if err != nil {
 					http.NotFound(w, r)

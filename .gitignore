@@ -19,6 +19,7 @@ lab/livekit.js
 /lab/tree-ui.css
 /lab/tree-ui.mjs
 
+/private/
 /data/
 *.sqlite*
 
