@@ -232,6 +232,43 @@ try {
   await guest.getByText('加入',{exact:true}).click()
   await expect(guest.locator('footer strong')).toHaveText('大厅')
   await expect(chat(guest).locator('article')).toHaveCount(0)
+  // Route synthetic SFU and direct players through the normal output-device watcher.
+  const ownerRow = guest.locator('.tree-member').filter({hasText:'Owner'})
+  await guest.locator('.tree-member').filter({hasText:'Reloaded'}).click({button:'right'})
+  await expect(guest.locator('.popup')).toBeVisible()
+  await expect(guest.locator('.popup')).not.toContainText('本地静音')
+  await guest.keyboard.press('Escape')
+  await ownerRow.click()
+  await guest.getByLabel('成员音量').fill('162')
+  await guest.evaluate(async()=>{
+    const {members}=await (await fetch('/api/tree')).json()
+    const ctx=new AudioContext()
+    const source=ctx.createOscillator(), dest=ctx.createMediaStreamDestination()
+    source.connect(dest)
+    source.start()
+    for(const route of ['true','direct']){
+      const el=document.createElement('audio')
+      el.dataset.qzVoice=route
+      el.dataset.peer=members.find(m=>m.name==='Owner').id
+      el.srcObject=dest.stream
+      document.body.append(el)
+    }
+  })
+  await guest.getByRole('button',{name:'设置'}).click()
+  await guest.getByRole('slider',{name:/播放音量/}).fill('50')
+  await guest.getByRole('button',{name:'完成'}).click()
+  const levels=()=>guest.locator('audio[data-qz-voice]').evaluateAll(players=>players.map(p=>Math.round(p.volume*100)))
+  await expect.poll(levels).toEqual([81,81])
+  await ownerRow.click({button:'right'})
+  await guest.locator('.popup').getByText('本地静音',{exact:true}).click()
+  await expect.poll(levels).toEqual([0,0])
+  await expect(ownerRow.locator('[aria-label="已在本地静音"]')).toBeVisible()
+  await expect(guest.getByLabel('成员音量')).toBeDisabled()
+  await expect(admin.locator('[aria-label="已在本地静音"]')).toHaveCount(0)
+  await ownerRow.click({button:'right'})
+  await guest.locator('.popup').getByText('取消本地静音',{exact:true}).click()
+  await expect.poll(levels).toEqual([81,81])
+  await expect(guest.getByLabel('成员音量')).toHaveValue('162')
   const protectedRoom = guest.locator('.tree-name').filter({hasText:'休息区'})
   async function setRoomPassword(value) {
     await chan('休息区').click({button:'right'})
