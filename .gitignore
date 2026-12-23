@@ -22,3 +22,7 @@ lab/livekit.js
 
 /data/
 *.sqlite*
+
+/runtime/
+/deploy/runtime/
+/deploy/data/

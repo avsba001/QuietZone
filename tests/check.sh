@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 for script in prepare.sh start.sh tests/container.sh; do bash -n "$script"; done
 sh -n start.sh
+sh tests/start-ports.sh
+sh tests/sfu-watch.sh
+if docker compose version >/dev/null 2>&1; then sh tests/compose-standalone.sh; fi
 for f in lab/{audio,engine,ui,voice-gate}.js; do node --check "$f"; done
 test -s lab/tree-ui.mjs && test -s lab/tree-ui.css || { echo "Run npm run build first"; exit 1; }
 if grep -q 'process\.env\.NODE_ENV' lab/tree-ui.mjs; then echo 'Browser bundle references Node process.env.NODE_ENV' >&2; exit 1; fi
