@@ -6,7 +6,7 @@ import {denoise,type Model} from './denoise'
 import { mobile, startDirect } from './direct'
 import { Lock, Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
-import { Mic, MicOff, PhoneOff, Volume2 } from 'lucide-vue-next'
+import { Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-vue-next'
 import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines, MessageSquare, Send, ImagePlus } from 'lucide-vue-next'
 import AudioProfile from './AudioProfile.vue'
 import MemberAvatar from './MemberAvatar.vue'
@@ -475,6 +475,19 @@ function adjust(m:Member,event:Event){
  try{localStorage.setItem('quietzone.volume.'+id,String(value))}catch{status.value='无法记住成员音量'}
  updateLevels()
 }
+// A local playback choice belongs to one live member, even when tabs share a preference ID.
+const localMutes = ref(new Set<string>())
+function toggleLocalMute(m: Member) {
+  if (!me.value || m.id === me.value.id) return
+  if (!localMutes.value.delete(m.id)) localMutes.value.add(m.id)
+  updateLevels()
+}
+watch(snapshot, state => {
+  for (const id of localMutes.value) {
+    if (!state.members.some(m => m.id === id)) localMutes.value.delete(id)
+  }
+})
+watch(() => snapshot.value.self, () => localMutes.value.clear(), {flush:'sync'})
 const monitors=new Map<HTMLMediaElement,ReturnType<typeof monitor>>()
 const speaking=ref(new Set<HTMLMediaElement>())
 function talking(m:Member){
@@ -484,7 +497,7 @@ function dispose(player:HTMLMediaElement){monitors.get(player)?.close();monitors
 function updateLevels(){
  for(const [player,tap] of monitors){
    const m=snapshot.value.members.find(m=>m.id===player.dataset.peer)
-   tap.volume(m?.forced?0:outputVolume.value*(m?volume(m):100)/10000)
+   tap.volume(!m || m.forced || localMutes.value.has(m.id) ? 0 : outputVolume.value * volume(m) / 10000)
  }
 }
 watch(snapshot,updateLevels)
@@ -863,7 +876,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="children" class="disclose" :aria-expanded="!collapsed.has(c.id)" :aria-label="'展开或折叠 '+c.name" @click="collapsed.has(c.id)?collapsed.delete(c.id):collapsed.add(c.id)"><ChevronRight v-if="collapsed.has(c.id)"/><ChevronDown v-else/></button><span v-else class="space"></span>
  <button class="tree-name" :draggable="!!me?.admin" @dragstart="drag=c.id;$event.dataTransfer?.setData('text/plain',String(c.id))" @dragend="resetDrag" @click="select(c.id)" @dblclick="change(c.id)" @keydown.enter.prevent="change(c.id)"><Lock v-if="c.locked" aria-label="密码保护"/><Headphones v-else/>{{c.name}}</button>
  <button v-if="me?.admin" :title="'管理 '+c.name" @click="select(c.id)"><Settings2/></button></div>
- <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/><MemberAvatar :name="m.name"/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
+ <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><VolumeX v-if="localMutes.has(m.id)" aria-label="已在本地静音"/><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/><MemberAvatar :name="m.name"/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
  </div>
  <div v-if="drag" class="rootzone" :class="{inside:anchor===0}" @dragover="over($event,0)" @drop.prevent="drop($event,0)">移到顶级</div>
  </aside>
@@ -884,7 +897,8 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24" required placeholder="请输入昵称"></label><label>服务器或管理员口令（未设置可留空）<input type="password" v-model="password"></label><small v-if="snapshot.voice">加入后自动连接语音，首次使用请允许麦克风权限。</small><button class="primary" :disabled="busy||!validNickname">加入</button></form></template>
  <template v-else-if="target"><span class="label">成员详情</span><h1>{{target.name}}</h1><p>{{target.admin?'管理员':'访客'}} · {{snapshot.channels.find(c=>c.id===target?.channel)?.name}}</p>
  <p v-if="target.id!==me.id&&target.channel===me.channel&&active">{{routes.has(target.id)?'P2P 直连':'SFU 优先或等待音轨'}}</p>
- <label v-if="target.id!==me.id" class="peer-volume">成员音量 {{volume(target)}}%<input type="range" min="0" max="200" :value="volume(target)" @input="adjust(target,$event)"></label>
+ <button v-if="me && target.id!==me.id" @click="toggleLocalMute(target)"><Volume2 v-if="localMutes.has(target.id)"/><VolumeX v-else/>{{localMutes.has(target.id)?'取消本地静音':'本地静音'}}</button>
+ <label v-if="target.id!==me.id" class="peer-volume">成员音量 {{volume(target)}}%<input type="range" min="0" max="200" :disabled="localMutes.has(target.id)" :value="volume(target)" @input="adjust(target,$event)"></label>
  <button v-if="me.admin&&target.id!==me.id" @click="moderate(target)">{{target.forced?'解除闭麦':'强制闭麦'}}</button>
  <button v-if="me.admin&&target.id!==me.id" @click="policy(target)">{{target.blocked?'允许直连':'禁止直连'}}</button>
  <form v-if="me.admin&&target.id!==me.id" @submit.prevent="move"><label>目标频道<select v-model="destination"><option v-for="r in rows" :key="r.channel.id" :value="r.channel.id">{{r.channel.name}}</option></select></label><button :disabled="destination===target.channel">移动</button></form></template>
@@ -894,7 +908,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="focusChannel.id!==me.channel" class="primary" @click="change(focusChannel.id)"><Headphones/>进入频道</button>
  <button v-if="me.admin&&node&&node.id!==1" @click="openAccess(node)"><Lock/>频道密码</button>
  <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
- <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}</button></template>
+ <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><VolumeX v-if="localMutes.has(m.id)" aria-label="已在本地静音"/><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}</button></template>
  </div><p v-if="editError||status" role="alert">{{editError||status}}</p>
  <VoiceLinks v-if="me?.admin&&snapshot.voice&&view==='links'&&(target||focusChannel||current)"
    :key="target?.channel??focusChannel?.id??current?.id" :focus="target?.id"
@@ -930,7 +944,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button v-if="active" :disabled="me?.forced||changingMic||audioState!=='已连接语音'" @click="toggleMic"><MicOff v-if="muted"/><Mic v-else/>{{me?.forced?'管理员已闭麦':muted?'取消静音':'静音'}}</button>
  <button class="voice-disconnect" :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
  <div v-if="menu" class="popup" :style="{left:menu.x+'px',top:menu.y+'px'}">
- <template v-if="target"><button @click="change(target.channel)"><Headphones/>进入所在频道</button><button v-if="me?.admin&&target.id!==me.id" @click="moveHere(target.id)">移到我的频道</button></template>
+ <template v-if="target"><button v-if="me && target.id!==me.id" @click="toggleLocalMute(target)"><Volume2 v-if="localMutes.has(target.id)"/><VolumeX v-else/>{{localMutes.has(target.id)?'取消本地静音':'本地静音'}}</button><button @click="change(target.channel)"><Headphones/>进入所在频道</button><button v-if="me?.admin&&target.id!==me.id" @click="moveHere(target.id)">移到我的频道</button></template>
  <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button v-if="node.id!==1" @click="openAccess(node)">频道密码</button><button @click="editor?.open(node)">频道音质</button><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
 </div></template>
 <style>
