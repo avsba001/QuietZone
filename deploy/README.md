@@ -39,6 +39,7 @@ EOF_ENV
 - `SELF_SIGNED=true` 为默认值，由 QuietZone 自动生成并复用自签证书。通过可信 SSH 终端运行 `openssl x509 -in tls/cert.pem -noout -fingerprint -sha256`，核对浏览器证书指纹。需要浏览器默认信任时使用域名证书和反代。
 - `SELF_SIGNED=false` 供同一宿主机的 Nginx 使用。应用仅在 127.0.0.1 提供 HTTP，外部由 Nginx 终止 HTTPS。只放行外部 HTTPS 和媒体端口，不要放行后端 Web 端口。此模式不自动安装 Nginx。使用小写 true 或 false。
 - QZ_ADMIN 为管理员口令，QZ_PIN 为访客口令，QZ_SECRET 是内部密钥。只给朋友访客口令。不要公开 .env 或完整的 docker compose config 输出。
+- 可选变量：`STUN`（默认 `stun:stun.l.google.com:19302`，留空关闭）、`QUIETZONE_DISABLE_P2P=1`（禁用 P2P）、`QUIETZONE_TAG`（固定镜像 tag）、`RNNOISE_MODEL_URL` / `GTCRN_MODEL_URL` / `DPDFNET_MODEL_URL`（自定义模型 HTTPS 源）、`QUIETZONE_TRUSTED_PROXIES`（仅 `SELF_SIGNED=false`，默认 `127.0.0.1`，填同机可信反代 IP 或 CIDR）。
 
 ### 自动探测还是手动填写
 

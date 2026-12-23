@@ -6,21 +6,50 @@
 
 [接手入口](AGENTS.md) · [技术交接](HANDOFF.md) · [验证进度](PROGRESS.md) · [模型来源](SOURCES.md)
 
-## docker 部署（推荐新装）
+## 单文件 Docker Compose 部署（推荐新装）
 
-Linux 安装 Docker Compose v2.24.4+ 后，单独下载 [compose.yaml](deploy/compose.yaml)，按 [免 Git 部署教程](deploy/README.md) 在同目录生成 .env，执行 `docker compose up -d`。仅启动 QuietZone 和 LiveKit。支持 PUBLIC_IP=auto 动态探测、固定 IPv4、自定义端口、默认自动自签和宿主机 Nginx 反代。[AI 部署任务书](deploy/AI-DEPLOY.md)。此方案与下文的仓库启动脚本二选一，配置文件不同。
+需要 Linux Docker Engine 和 Docker Compose v2.24.4+。只需 [deploy/compose.yaml](deploy/compose.yaml)（保存为部署目录下的 `compose.yaml`）和同目录的 `.env`，无需 Git、源码、编译、start.sh 或额外 Nginx 容器；默认仅启动 QuietZone 和 LiveKit。完整说明、NAT/DDNS、反代和验收见 [单文件部署教程](deploy/README.md)，交给服务器 AI 的任务书见 [deploy/AI-DEPLOY.md](deploy/AI-DEPLOY.md)。
 
+```bash
+mkdir -p /opt/quietzone && cd /opt/quietzone
+# 从本仓库下载 deploy/compose.yaml，保存为当前目录的 compose.yaml
+(
+set -eu
+umask 077
+test -f compose.yaml
+set -C
+secret=$(openssl rand -hex 32)
+admin=$(openssl rand -hex 16)
+pin=$(openssl rand -hex 8)
+cat > .env <<EOF_ENV
+PUBLIC_IP=auto
+DOMAIN=
+WEB_PORT=11266
+MEDIA_TCP_PORT=11267
+MEDIA_UDP_PORT=11268
+SELF_SIGNED=true
+QZ_ADMIN=$admin
+QZ_PIN=$pin
+QZ_SECRET=$secret
+EOF_ENV
+)
+docker compose config --quiet && docker compose pull && docker compose up -d
+docker compose ps
+docker compose logs --tail 30 lab sfu
+```
 
-首次启动生成 private/lab.env、private/livekit.yaml 和 TLS 证书。脚本显示 ADMIN，仅限管理员使用。PIN 默认为空，访客输入昵称即可进入。已有 PIN 会继续生效。服务目前限可信小范围测试，公网部署请设置 PIN 并限制可访问源。禁止公开 private、tls、data、日志中的令牌和口令。
+- `PUBLIC_IP=auto` 动态探测公网 IPv4，或改为真实入口 IPv4；`DOMAIN` 为已有域名，可留空，DDNS 需另行维护。
+- 三个端口默认 8444 / 7881 / 7882（以上示例为 11266 / 11267 / 11268）；均为宿主机实际监听端口，NAT 映射和防火墙按 `deploy/README.md` 配置，不要公开 7880/TCP。启动后访问 `https://入口IP:WEB_PORT/`。
+- `SELF_SIGNED=true` 自动管理自签 HTTPS；`SELF_SIGNED=false` 仅监听 127.0.0.1 供同机 Nginx 反代。`QZ_ADMIN`、`QZ_PIN`、`QZ_SECRET` 只保存在服务器 `.env`，禁止提交或公开。
 
-| 地址或端口 | 用途 |
+| 地址或端口（以示例端口为例） | 用途 |
 | --- | --- |
-| https://服务器IP:8444/ | Go 频道、设置、语音及图文聊天 |
-| https://服务器IP:8444/lab/ | 独立降噪实验室 |
-| https://服务器IP:8444/probe-page | 浏览器回环、ICE 和 WSS 诊断 |
-| TCP 8444 | 默认 HTTPS、控制信令、LiveKit 信令代理 |
-| TCP 7881 / UDP 7882 | LiveKit 媒体，NAT 后请原端口映射 |
-| 127.0.0.1:7880 | LiveKit 内部 API，只允许本机访问 |
+| https://入口IP:11266/ | Go 频道、设置、语音及图文聊天 |
+| https://入口IP:11266/lab/ | 独立降噪实验室 |
+| https://入口IP:11266/probe-page | 浏览器回环、ICE 和 WSS 诊断 |
+| TCP 11266（WEB_PORT） | HTTPS、控制信令、LiveKit 信令代理 |
+| TCP 11267（MEDIA_TCP_PORT）/ UDP 11268（MEDIA_UDP_PORT） | LiveKit 媒体，NAT 按实际映射放行 |
+| 127.0.0.1:7880/TCP | LiveKit 内部 API，只允许本机访问 |
 
 
 ## 加入频道
@@ -49,28 +78,38 @@ Linux 安装 Docker Compose v2.24.4+ 后，单独下载 [compose.yaml](deploy/co
 - 管理员点击成员 → 强制闭麦。对方会断开直连并以只听权限重连，可能短暂中断收听。已启动的麦克风和降噪 Worker 在同频道闭麦期间保留，解除后需本人取消静音。状态由 WebSocket 推送。限制只作用于本次登录，退出重新加入后失效。
 
 
-## 配置
+## 单文件 Compose 变量（.env）
 
-在 private/lab.env 配置，变更后运行 `docker compose up -d --no-deps --force-recreate lab`。
+单文件部署只读取部署目录的 `.env`，由 `deploy/compose.yaml` 转成容器环境。
 
-| 设置 | 说明 |
-| --- | --- |
-| HOSTS | 逗号分隔的证书域名或 IP。手动切换入口使用上方 PUBLIC_IP 命令同步中继地址 |
-| ADMIN / PIN | 管理员与可选服务器访客密码，二者不得相同 |
-| SECRET | 与 LiveKit 的 voicekey 一致，不要单独修改 |
-| STUN / QUIETZONE_DISABLE_P2P | STUN 地址；后者设为 1 时全局禁止直连 |
-| QUIETZONE_TLS=auto | 默认。启动时复用兼容的自签证书，在过期前一天内重启或新增地址时重签。核对应用日志中的 SHA256 |
-| QUIETZONE_TLS=custom | 自备 tls/cert.pem（完整链）和 tls/key.pem，不自动更新 |
-| QUIETZONE_TLS=proxy | 同时设置 QUIETZONE_LISTEN=127.0.0.1:8444，由宿主机反代终止 HTTPS |
-| QUIETZONE_TLS=disabled | 纯 HTTP/WS，仅限隔离测试；非本机浏览器通常无法使用麦克风，口令没有传输保护 |
-| QUIETZONE_LISTEN | 应用监听地址，默认 :8444 |
-| QUIETZONE_TRUSTED_PROXIES | 可选，逗号分隔的可信反代 IP 或 CIDR。仅当直连地址命中时才用 X-Forwarded-For 确定频道密码限流客户端（从右向左取首个不可信地址）；留空只按直连地址。反代必须覆盖或追加真实客户端地址，不能原样透传客户端自带值 |
+| 变量 | 默认/要求 | 作用 |
+| --- | --- | --- |
+| PUBLIC_IP | 必填 | `auto` 或客户端可访问的入口 IPv4；生成容器 `QZ_PUBLIC_IP` 与 `HOSTS` |
+| DOMAIN | 可选，默认空 | 已有 DNS 域名；写入 `DOMAIN` 与 `HOSTS`，不更新 DNS |
+| SELF_SIGNED | 仅 `true`/`false`，默认 `true` | `true` 映射 `QUIETZONE_TLS=auto`；`false` 映射 `proxy` 且仅监听 127.0.0.1 |
+| WEB_PORT | 默认 8444 | 应用本机监听端口，映射为 `QUIETZONE_LISTEN` |
+| MEDIA_TCP_PORT / MEDIA_UDP_PORT | 默认 7881 / 7882 | LiveKit 的 `rtc.tcp_port` / `rtc.udp_port` |
+| QZ_ADMIN / QZ_PIN / QZ_SECRET | 必填 | 分别映射为容器 `ADMIN` / `PIN` / `SECRET`；`QZ_SECRET` 同时用作 LiveKit `voicekey` |
+| STUN | 默认 `stun:stun.l.google.com:19302` | 传入 `STUN`；留空可关闭 STUN |
+| QUIETZONE_DISABLE_P2P | 默认 0 | 设为 1 时全服禁用 P2P |
+| QUIETZONE_TRUSTED_PROXIES | 仅 `SELF_SIGNED=false`，默认 `127.0.0.1` | 可信反代 IP 或 CIDR，用于解析 `X-Forwarded-For` 做频道密码限流 |
+| RNNOISE_MODEL_URL / GTCRN_MODEL_URL / DPDFNET_MODEL_URL | 可选，默认空 | 自定义模型 HTTPS 来源（同下方 CDN 说明） |
+| QUIETZONE_TAG | 默认 latest | 固定 QuietZone 镜像 tag |
 
-反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。反代部署时设置 QUIETZONE_TRUSTED_PROXIES，否则所有用户会共用代理地址的频道密码尝试额度。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口。
+### 与旧仓库脚本 `private/lab.env` 的区别
+
+`private/lab.env` 属于旧的仓库脚本部署（`start.sh`），不是单文件 Compose 的配置文件，两者不要复制混用。变量分层如下，没有同名异义冲突：
+
+- 单文件 `.env` 是 Compose 输入，不是应用直接读取的环境文件：`PUBLIC_IP` 生成容器的 `QZ_PUBLIC_IP` 和 `HOSTS`，`SELF_SIGNED` 映射为 `QUIETZONE_TLS=auto/proxy`，`WEB_PORT` 映射为 `QUIETZONE_LISTEN`，`QZ_ADMIN`/`QZ_PIN`/`QZ_SECRET` 映射为 `ADMIN`/`PIN`/`SECRET`，`MEDIA_*` 写入 LiveKit 配置。直接在 `.env` 写 `QUIETZONE_TLS`、`QUIETZONE_LISTEN`、`HOSTS`、`ADMIN`、`PIN`、`SECRET`、`QZ_PUBLIC_IP` 不会生效。
+- 旧仓库脚本部署通过 `start.sh` 的命令行前缀传入 `PUBLIC_IP`、`DOMAIN`、`SELF_SIGNED`、`WEB_PORT`、`MEDIA_TCP_PORT`、`MEDIA_UDP_PORT`，再写入 `private/lab.env`（`HOSTS`、`QZ_PUBLIC_IP`、`DOMAIN`、`QUIETZONE_LISTEN`、`QUIETZONE_TLS`、`ADMIN`、`PIN`、`SECRET` 等）和 `private/livekit.yaml`。旧仓库根目录 `.env` 只供 Compose 插值（如 `QUIETZONE_TAG`）。
+- 同名同义可直接使用：`STUN`、`QUIETZONE_DISABLE_P2P`、`QUIETZONE_TAG`、`RNNOISE_MODEL_URL`、`GTCRN_MODEL_URL`、`DPDFNET_MODEL_URL`。`DOMAIN` 含义相同，但旧仓库脚本应通过命令前缀设置并由 `start.sh` 同步写入 `HOSTS`。凭据名不同：单文件 `.env` 用 `QZ_ADMIN`/`QZ_PIN`/`QZ_SECRET`，旧 `private/lab.env` 用 `ADMIN`/`PIN`/`SECRET`。
+- 兼容性限制：`QZ_PUBLIC_IP=auto` 时 `QUIETZONE_TLS` 只允许 `auto`、`custom` 或 `proxy`；`disabled` 与自动探测冲突，会拒绝启动；`proxy` 必须绑定 `127.0.0.1`。单文件模板由 `SELF_SIGNED` 生成合法组合，旧仓库脚本由 `start.sh` 写入合法组合。
+
+单文件部署的 `SELF_SIGNED=false` 已自动设置 `QUIETZONE_TRUSTED_PROXIES=127.0.0.1`（可用同名 `.env` 覆盖）。反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。反代部署时确保 `QUIETZONE_TRUSTED_PROXIES` 覆盖真实代理来源，否则所有用户会共用代理地址的频道密码尝试额度。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口。
 
 ## 自定义降噪模型 CDN
 
-部署管理员可在 `private/lab.env` 中独立配置三个完整的 HTTPS 下载地址。只需填写要外置的模型；未配置或留空的模型仍从容器下载。
+单文件部署在部署目录 `.env` 中配置；旧仓库脚本在 `private/lab.env` 中配置（变量名相同）。只需填写要外置的模型；未配置或留空的模型仍从容器下载。
 
 ```dotenv
 RNNOISE_MODEL_URL=https://cdn.example.com/quietzone/rn.wasm
@@ -84,8 +123,7 @@ DPDFNET_MODEL_URL=https://cdn.example.com/quietzone/dpdfnet_baseline.onnx
 - CDN 须直接返回文件（不重定向），使用浏览器信任的 HTTPS 证书，并发送 `Access-Control-Allow-Origin: *` 或允许 QuietZone 页面来源。建议为版本化文件开启 CDN 缓存。RNNoise 的 `rn.wasm` 包含模型及其推理代码；ONNX Runtime、Worker 和通话资源仍由容器提供。
 - 下载地址会公开给访问降噪实验室的浏览器，不要在 URL 中放访问令牌或其他密钥。客户端直接连接 CDN，CDN 可见客户端地址，但不会收到麦克风音频。
 
-
-```
+## 开发与发布
 
 本机预览 go run ./cmd/quietzone 默认仅监听 127.0.0.1:8445。启用媒体需配置 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET。设 LIVEKIT_BIN 指向 LiveKit 1.9.9 后用 QUIETZONE_TEST_DENOISE=1 node tests/media.mjs 做本机回归。
 

@@ -1,5 +1,12 @@
 # 验证进度 · 2026-12-23
 
+## 2026-12-23 · 主 README 切换为单文件 Compose 主部署
+
+- 主 README 首要部署改为单文件 Docker Compose，提供完整 `.env` 生成、启动、访问说明；仓库脚本部署降为已有实例兼容方式。
+- 新增单文件 `.env`、仓库 `private/lab.env` 与容器变量对照，明确 `PUBLIC_IP`/`QZ_PUBLIC_IP`、`SELF_SIGNED`/`QUIETZONE_TLS`、`WEB_PORT`/`QUIETZONE_LISTEN`、`QZ_*`/`ADMIN|PIN|SECRET` 的区别，以及 `QZ_PUBLIC_IP=auto` 与 `QUIETZONE_TLS=disabled` 不兼容。未发现同名异义冲突。
+- `deploy/compose.yaml` 同步透传 `RNNOISE_MODEL_URL`、`GTCRN_MODEL_URL`、`DPDFNET_MODEL_URL`，并支持 `QUIETZONE_TRUSTED_PROXIES` 覆盖（默认 `127.0.0.1`）；`tests/compose-standalone.sh` 增加断言，`deploy/README.md` 补充可选变量。
+- 本地 `go test ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；使用正式服务器 Docker Compose v5.8.1 临时渲染，验证模型 URL 透传、可信代理覆盖及非法 `SELF_SIGNED` 拒绝。未部署或修改正式服务器配置。
+
 ## 2026-12-23 · LiveKit 镜像版本核对与更新
 
 - 核对上游：GitHub Releases/Tags、`git ls-remote` 与 Docker Hub 均无 `v1.15` / `v1.15.0`；官方最新稳定版为 `v1.14.1`（2026-12-16），`master` 源码版本也仍为 `1.14.1`。未采用不存在的 1.15 标签或 `master` 镜像。

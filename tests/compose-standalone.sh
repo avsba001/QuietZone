@@ -5,7 +5,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp deploy/sfu-entrypoint.sh deploy/compose.yaml "$tmp"
 cd "$tmp"
-unset COMPOSE_PROFILES WEB_PORT MEDIA_TCP_PORT MEDIA_UDP_PORT SELF_SIGNED
+unset COMPOSE_PROFILES WEB_PORT MEDIA_TCP_PORT MEDIA_UDP_PORT SELF_SIGNED QUIETZONE_TRUSTED_PROXIES
+unset RNNOISE_MODEL_URL GTCRN_MODEL_URL DPDFNET_MODEL_URL
+export RNNOISE_MODEL_URL=https://cdn.example.com/rn.wasm GTCRN_MODEL_URL=https://cdn.example.com/gt.onnx DPDFNET_MODEL_URL=https://cdn.example.com/dp.onnx
 export PUBLIC_IP=192.0.2.10 QZ_PIN=$(openssl rand -hex 8) QZ_ADMIN=$(openssl rand -hex 16) QZ_SECRET=$(openssl rand -hex 32)
 render() {
  docker compose config --format json | node -e '
@@ -16,7 +18,10 @@ render() {
  const proxy=process.env.SELF_SIGNED==="false"
  assert.equal(lab.QUIETZONE_LISTEN,(proxy?"127.0.0.1":"")+":"+(process.env.WEB_PORT||8444))
  assert.equal(lab.QUIETZONE_TLS,proxy?"proxy":"auto")
- if(proxy)assert.equal(lab.QUIETZONE_TRUSTED_PROXIES,"127.0.0.1")
+ if(proxy)assert.equal(lab.QUIETZONE_TRUSTED_PROXIES,process.env.QUIETZONE_TRUSTED_PROXIES||"127.0.0.1")
+ assert.equal(lab.RNNOISE_MODEL_URL,process.env.RNNOISE_MODEL_URL)
+ assert.equal(lab.GTCRN_MODEL_URL,process.env.GTCRN_MODEL_URL)
+ assert.equal(lab.DPDFNET_MODEL_URL,process.env.DPDFNET_MODEL_URL)
  assert.ok(config.includes("tcp_port: "+(process.env.MEDIA_TCP_PORT||7881)))
  assert.ok(config.includes("udp_port: "+(process.env.MEDIA_UDP_PORT||7882)))
  assert.ok(config.includes(lab.SECRET))
@@ -34,6 +39,9 @@ render
 export WEB_PORT=11266 MEDIA_TCP_PORT=11267 MEDIA_UDP_PORT=11268
 export PUBLIC_IP=auto DOMAIN=voice.example.com
 SELF_SIGNED=false render
+export QUIETZONE_TRUSTED_PROXIES=10.1.2.3
+SELF_SIGNED=false render
+unset QUIETZONE_TRUSTED_PROXIES
 SELF_SIGNED=true render
 if SELF_SIGNED=typo docker compose config --quiet 2>/dev/null; then exit 1; fi
 echo 'Standalone Compose checks passed'
