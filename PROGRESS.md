@@ -6,7 +6,7 @@
 - 两份 Compose 新增 `stun` 服务（`coturn/coturn:4.19.2-alpine`，仅 STUN，默认 UDP 3478；`deploy/compose.yaml` 支持 `STUN_PORT`），并将 `stun` 加入 `lab.depends_on`。`start.sh` 新装默认 `STUN=local`。
 - 应用支持 `STUN=local`：根据 `QZ_PUBLIC_IP` 固定值或动态模式 `runtime/public-ip` 当前地址与 `STUN_PORT`（默认 3478）生成 `stun:IP:PORT`；外部完整 URL 与留空关闭行为不变。新增 `TestLocalStun`，覆盖固定/自动地址、端口默认/非法值、外部地址和关闭。
 - 文档同步：主 README、`deploy/README.md`（三服务、STUN_PORT 防火墙与可选变量）、`deploy/AI-DEPLOY.md`、HANDOFF 更新。`tests/compose-standalone.sh` 断言三服务、默认 local、自定义/关闭 STUN 与端口；`tests/start-ports.sh` 检查新装 `STUN=local`。
-- 本地 `go test -count=1 ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；使用正式服务器 Docker Compose 渲染验证 `deploy/compose.yaml` 默认/自定义/关闭 STUN 及根目录 `compose.yaml` 三服务与依赖。未部署或修改正式服务器（其已有 coturn STUN 与外部 `STUN` 配置）。
+- 本地 `go test -count=1 ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；使用正式服务器 Docker Compose 渲染验证 `deploy/compose.yaml` 默认/自定义/关闭 STUN 及根目录 `compose.yaml` 三服务与依赖。GitHub Actions [51363176245](https://github.com/avsba001/QuietZone/actions/runs/51363176245) 的 `test`、`channels`、`publish` 全部成功。未部署或修改正式服务器（其已有 coturn STUN 与外部 `STUN` 配置）。
 
 ## 2026-12-23 · 正式服务器部署最新代码与 LiveKit 1.14.1
 
