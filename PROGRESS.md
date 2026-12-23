@@ -1,5 +1,23 @@
 # 验证进度 · 2026-12-23
 
+## 2026-12-23 · 自动识别公网 IPv4 与手动地址（待审）
+
+- 已同步独立 Compose、仓库启动流程、人工及 AI 文档。缓存有效地址，不更改 .env、口令或频道数据。仅地址变化时重启 LiveKit 进程；按域名自签时证书保持不变，无域名时热加载新 IP 证书。
+- go test ./...、go vet ./...、go test -race ./...、bash tests/check.sh、node tests/channels.mjs 通过。前端依赖和构建沿用本分支前一轮 npm ci 与 npm run build。测试通过替身验证三源表决、冷启动、无效缓存、证书、地址不变和变化时的中继行为。未向真实公网地址服务发起探测。
+- Compose v2.24.4 和 v2.39.4 验证了两份文档的初始化命令、凭据保护及 Compose 配置。通过模拟 Docker API 检查实际传递给中继的入口脚本，LiveKit v1.14.0 ports 命令确认媒体端口。没有 Docker daemon，真实 LiveKit 启动受 netlink 限制。待配套镜像发布后验证实际 NAT、DDNS 换址和语音恢复。
+
+## 2026-12-23 · 免 Git 部署及自签开关（待审）
+
+- 新增 deploy/compose.yaml 与教程，复用现有镜像，支持 Web、媒体 TCP/UDP 和 SELF_SIGNED。旧 start.sh 增加自动自签与同机反代切换。未更改正式服务器。
+- Compose v2.24.4、v2.39.4 渲染默认、自签、反代及非法值；真实 Go 程序载入渲染环境，11266 上自签 HTTPS 和 127.0.0.1 HTTP 均返回 200。启动脚本测试、go test ./...、bash tests/check.sh、node tests/channels.mjs 通过，Go 禁用 VCS 嵌入。
+- 当前环境无 Docker daemon。LiveKit 1.14.0 读取配置后因 netlink 权限受限未完成启动。容器启动、Nginx、NAT 和实际双向通话待验证。
+
+## 2026-12-23 · 自定义启动端口（待审）
+
+- 新装和已有实例都支持三个可选环境变量。保留原密钥、反代绑定地址和未指定端口。新增 tests/start-ports.sh 并接入 tests/check.sh。
+- go test ./...、npm ci、npm run build、bash tests/check.sh、node tests/channels.mjs 通过。工作树 VCS 信息读取失败，后两项以 GOFLAGS=-buildvcs=false 复测通过。使用 npm 无头 Chromium。
+- 模拟 Docker 命令，检查参数校验、部分更新、旧配置与中断重试。真实 Go 容器模式加载生成的配置，11266 自签 HTTPS 校验证书返回 200，解析 YAML 确认 TCP 11267 和 UDP 11268。未运行真实 Docker、LiveKit 和公网 NAT，待跨网验证。
+
 ## 2026-12-23 · 调整开发顺序
 
 第三阶段成员本地静音已合并（PR #8），头像与其他未完成项暂缓。第四阶段优先网络诊断与弱网优化，第五阶段为扩展功能，通话降噪加速（WASM 多线程、WebGPU）移至第六阶段。仅调整规划，未更改现有通话功能。

@@ -2,8 +2,11 @@ services:
   sfu:
     image: livekit/livekit-server:v1.14.0
     network_mode: host
+    entrypoint: ["/bin/sh","/qz-sfu.sh"]
     command: ["--config","/etc/livekit.yaml"]
     volumes:
+      - ./deploy/sfu-entrypoint.sh:/qz-sfu.sh:ro
+      - ./runtime:/run/quietzone:ro
       - ./private/livekit.yaml:/etc/livekit.yaml:ro
     restart: unless-stopped
   lab:
@@ -12,6 +15,7 @@ services:
     volumes:
       - ./tls:/suite/tls
       - ./data:/data
+      - ./runtime:/run/quietzone
     env_file: ./private/lab.env
     depends_on: [sfu]
     restart: unless-stopped

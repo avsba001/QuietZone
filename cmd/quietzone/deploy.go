@@ -31,6 +31,9 @@ func envOr(key, fallback string) string {
 
 // Keep the old Compose secrets and never silently drop an existing guest PIN.
 func containerEnv() error {
+	if err := validateAddressEnv(); err != nil {
+		return err
+	}
 	for k, v := range map[string]string{
 		"QUIETZONE_ADMIN": os.Getenv("ADMIN"), "QUIETZONE_STUN": os.Getenv("STUN"),
 		"QUIETZONE_LIVEKIT_URL": "ws://127.0.0.1:7880", "LIVEKIT_API_KEY": "voicekey",
@@ -150,6 +153,9 @@ func selfSigned(dir string, hosts string) error {
 func serve(s *http.Server, container bool) error {
 	if !container {
 		return s.ListenAndServe()
+	}
+	if os.Getenv("QZ_PUBLIC_IP") == "auto" {
+		return serveDynamic(s)
 	}
 	switch envOr("QUIETZONE_TLS", "auto") {
 	case "auto":
