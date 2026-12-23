@@ -1,4 +1,4 @@
-# 验证进度 · 2026-12-22
+# 验证进度 · 2026-12-23
 
 ## 2026-12-22 · 第二阶段频道密码（基于 12d9e9b，PR #7）
 
@@ -6,7 +6,11 @@
 - Go 1.25.5 下 go test ./...、go test -race ./...、go vet ./... 通过。TestChannelAccess 使用内存 SQLite 旧版 channel_order，检查重启加载、API 拒绝、偏好 ID 相同但无授权、伪造 Cookie、改密撤销、管理员移动、继承换父级、快照保密和 P2P 绑定及 LiveKit 令牌失效。以下限流修订后本轮重跑 go test ./...、go vet ./... 通过，未重跑 -race。
 - 审查发现原限流按会话计数，重新 /api/join 即清零。现改为应用锁内按客户端地址维护一分钟、五次窗口：重新加入、换会话、成功验证都不清零；IPv4 按单地址、IPv6 按 /64 归并；只有直连地址命中 QUIETZONE_TRUSTED_PROXIES 时才读取 X-Forwarded-For，并从右向左取首个不可信地址。access_throttle_test.go 覆盖重新加入与新会话持续 429、不同客户端独立、成功不清零、窗口到期、IPv6 /64 归并、可信代理和不可信来源伪造头；前端及浏览器流程未改。
 - npm ci、npm run build、bash tests/check.sh 和 node tests/channels.mjs 通过。Playwright 下载站返回 403，改用 npm 的 @sparticuz/chromium 无头浏览器，未修改项目依赖。两个浏览器上下文覆盖错密留在原频道、记住后刷新重新登录、改密再弹窗，以及已有图文和播报替身回归。
-- 修订已推送到 PR #7 的 feat/channel-password 分支，待 CI 与仓库所有者审核。上线前在测试环境用数据库副本演练升级，验证真实 HTTPS、两台设备、LiveKit 实际断流和 P2P 通话。未接触正式数据库，未发布镜像或部署。
+- 修订已推送到 PR #7 的 feat/channel-password 分支，PR 的 `test`、`channels` 检查通过，发布任务按 PR 规则跳过。
+- 2026-12-23 通过本地合并（合并提交 `27dd091`）合并 PR #7 并推送 `main`；GitHub Actions [51219729064](https://github.com/avsba001/QuietZone/actions/runs/51219729064) 的 `test`、`channels`、`publish` 均成功，GHCR amd64 镜像摘要 `sha256:5e96b648081b3db9d50feb10a2ae83c27d2b1a24a77bbe8f9709b0dea7cd256c`。
+- 正式服务器 `/opt/quietzone` 部署前已备份 compose、image-ids 和 SQLite 到 `backups/before-27dd091.r78UWD`；仅重建 `lab`（容器 `c3618070…`，镜像 ID `b43b1d31…`），`sfu`、`stun` 未重启。
+- 正式库已生成 `channel_access`、`channel_grants`（均为空），`channel_order` 原有 4 个频道（ID 1、2、5、6）与顺序保持不变；`/api/tree` 返回 `locked:false`、`passwordInherited:false`，旧版 `channels` 种子表未被删除。
+- 正式环境 `check.sh` 通过（4 个频道、HTTPS 页面/脚本/模型来源 200、证书 IP 匹配、STUN 回环）；外网 `tree-ui.mjs` 包含频道密码与语音播报代码（构建路径不同导致 scoped style ID 与本地构建不同），Playwright 外网回归聊天正常，双端语音 3.5 秒入站 RTP 增量 95/88（公网 UDP）。未在正式频道上设置密码以免改动用户频道；真实浏览器密码弹窗、改密撤销授权、真实设备/断流场景仍待人工验收。
 
 ## 2026-12-22 · 修复成员提示音播报队列
 
