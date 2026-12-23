@@ -1,5 +1,11 @@
 # 验证进度 · 2026-12-23
 
+## 2026-12-23 · LiveKit 镜像版本核对与更新
+
+- 核对上游：GitHub Releases/Tags、`git ls-remote` 与 Docker Hub 均无 `v1.15` / `v1.15.0`；官方最新稳定版为 `v1.14.1`（2026-12-16），`master` 源码版本也仍为 `1.14.1`。未采用不存在的 1.15 标签或 `master` 镜像。
+- `v1.14.1` 为补丁修复，无升级说明、配置项或协议破坏性变更；将 `compose.yaml` 与 `deploy/compose.yaml` 的 `livekit/livekit-server` 镜像从 `v1.14.0` 更新到 `v1.14.1`（Docker Hub 多架构索引摘要 `sha256:d5156d09b1053fd51a11d4cb568031185813044ea6a93a19363705fa270b1b3c`）。未更新客户端依赖、语音协议或固定 1.9.9 的 `tests/media.mjs` 测试二进制。
+- 本地 `go test ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过。未部署正式服务器，真实容器与双向语音待部署后验证。
+
 ## 2026-12-23 · 自动识别公网 IPv4 与手动地址（PR #11 已合并）
 
 - 已同步独立 Compose、仓库启动流程、人工及 AI 文档。缓存有效地址，不更改 .env、口令或频道数据。仅地址变化时重启 LiveKit 进程；按域名自签时证书保持不变，无域名时热加载新 IP 证书。
