@@ -8,11 +8,11 @@
 
 ## 单文件 Docker Compose 部署（推荐新装）
 
-需要 Linux Docker Engine 和 Docker Compose v2.24.4+。只需 [deploy/compose.yaml](deploy/compose.yaml)（保存为部署目录下的 `compose.yaml`）和同目录的 `.env`，无需 Git、源码、编译或额外 Nginx 容器；默认启动 QuietZone、LiveKit 和内置 STUN（coturn）。完整说明、NAT/DDNS、反代和验收见 [单文件部署教程](deploy/README.md)，交给服务器 AI 的任务书见 [deploy/AI-DEPLOY.md](deploy/AI-DEPLOY.md)。
+需要 Linux Docker Engine 和 Docker Compose v2.24.4+。只需 [compose.yaml](compose.yaml)（保存到部署目录并保持文件名）和同目录的 `.env`，无需 Git、源码、编译或额外 Nginx 容器；默认启动 QuietZone、LiveKit 和内置 STUN（coturn）。完整说明、NAT/DDNS、反代和验收见 [部署教程](DEPLOY.md)，交给服务器 AI 的任务书见 [AI-DEPLOY.md](AI-DEPLOY.md)。
 
 ```bash
 mkdir -p /opt/quietzone && cd /opt/quietzone
-# 从本仓库下载 deploy/compose.yaml，保存为当前目录的 compose.yaml
+# 从本仓库下载 compose.yaml，保存为当前目录的 compose.yaml
 (
 set -eu
 umask 077
@@ -39,7 +39,7 @@ docker compose logs --tail 30 lab sfu stun
 ```
 
 - `PUBLIC_IP=auto` 动态探测公网 IPv4，或改为真实入口 IPv4；`DOMAIN` 为已有域名，可留空，DDNS 需另行维护。
-- 三个端口默认 8444 / 7881 / 7882（以上示例为 11266 / 11267 / 11268），内置 STUN 默认 UDP 3478（`STUN_PORT`）；均为宿主机实际监听端口，NAT 映射和防火墙按 `deploy/README.md` 配置，不要公开 7880/TCP。启动后访问 `https://入口IP:WEB_PORT/`。
+- 三个端口默认 8444 / 7881 / 7882（以上示例为 11266 / 11267 / 11268），内置 STUN 默认 UDP 3478（`STUN_PORT`）；均为宿主机实际监听端口，NAT 映射和防火墙按 `DEPLOY.md` 配置，不要公开 7880/TCP。启动后访问 `https://入口IP:WEB_PORT/`。
 - `SELF_SIGNED=true` 自动管理自签 HTTPS；`SELF_SIGNED=false` 仅监听 127.0.0.1 供同机 Nginx 反代。`QZ_ADMIN`、`QZ_PIN`、`QZ_SECRET` 只保存在服务器 `.env`，禁止提交或公开。
 
 | 地址或端口（以示例端口为例） | 用途 |
@@ -81,7 +81,7 @@ docker compose logs --tail 30 lab sfu stun
 
 ## 单文件 Compose 变量（.env）
 
-单文件部署只读取部署目录的 `.env`，由 `deploy/compose.yaml` 转成容器环境。
+单文件部署只读取部署目录的 `.env`，由 `compose.yaml` 转成容器环境。
 
 | 变量 | 默认/要求 | 作用 |
 | --- | --- | --- |

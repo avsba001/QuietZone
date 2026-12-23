@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for script in prepare.sh start.sh tests/container.sh; do bash -n "$script"; done
-sh -n start.sh
-sh tests/start-ports.sh
+for script in prepare.sh tests/container.sh; do bash -n "$script"; done
+sh -n sfu-entrypoint.sh tests/sfu-watch.sh
 sh tests/sfu-watch.sh
 if docker compose version >/dev/null 2>&1; then sh tests/compose-standalone.sh; fi
 for f in lab/{audio,engine,ui,voice-gate}.js; do node --check "$f"; done

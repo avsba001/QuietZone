@@ -1,5 +1,11 @@
 # 验证进度 · 2026-12-23
 
+## 2026-12-23 · 单文件 Compose 迁移至根目录并退役旧仓库入口
+
+- 主部署文件全部移至仓库根目录：`deploy/compose.yaml` → `compose.yaml`，`deploy/README.md` → `DEPLOY.md`，`deploy/AI-DEPLOY.md` → `AI-DEPLOY.md`，`deploy/sfu-entrypoint.sh` → `sfu-entrypoint.sh`；删除 `deploy/` 目录。
+- 彻底退役旧仓库部署：删除旧根目录 `compose.yaml`、`start.sh`、`tests/start-ports.sh` 及无关的未跟踪 `compose.test.yaml`；移除 `sfu-entrypoint.sh` 和内嵌脚本的 `--config` 旧仓库分支、`.gitignore` 中旧 `/deploy/*` 规则及本地旧 `private/` 测试库；同步更新 README、DEPLOY、AI-DEPLOY、HANDOFF、`tests/check.sh`、`tests/compose-standalone.sh`、`tests/sfu-watch.sh` 引用。
+- 验证：`go test -count=1 ./...`、`go vet ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；正式服务器 Docker Compose v5.8.1 临时渲染根目录 `compose.yaml`，确认 `lab`/`sfu`/`stun` 服务、`STUN=local` 默认、依赖关系及内嵌 SFU 脚本与根目录 `sfu-entrypoint.sh` 一致。未部署或修改正式服务器。
+
 ## 2026-12-23 · 补齐一键部署内置 STUN 容器
 
 - 发现根目录 `compose.yaml` 与 `deploy/compose.yaml` 均未包含 STUN，P2P 默认依赖 Google STUN；正式服务器另行运行了 coturn，但一键部署会缺失该服务。

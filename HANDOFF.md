@@ -2,13 +2,13 @@
 
 ## 动态公网 IPv4 与免 Git 部署（PR #11 已合并）
 
-独立使用 deploy/compose.yaml，人工与 AI 说明见 deploy/README.md 和 deploy/AI-DEPLOY.md。仓库部署用 start.sh 和根目录 compose.yaml。两种方式可手动指定 PUBLIC_IP 或设置 auto。自动模式需要配套新版应用镜像。公网 IP 和域名不参与用户认证。
+唯一部署入口为根目录 `compose.yaml`，说明见 `DEPLOY.md` 和 `AI-DEPLOY.md`。只需 `compose.yaml` 与同目录 `.env`；支持手动指定 `PUBLIC_IP` 或设置 `auto`。自动模式需要配套新版应用镜像。公网 IP 和域名不参与用户认证。
 
-应用的 cmd/quietzone/public_ip.go 通过三个 IPv4 HTTPS 来源取多数结果。每 5 分钟探测，失败保留缓存，冷启动无缓存时每 30 秒重试。runtime/public-ip 是单独共享的地址文件，sfu 只读。deploy/sfu-entrypoint.sh 通过 --node-ip 把有效地址交给 LiveKit，变化时重启中继进程。修改脚本须同步独立 Compose 中转义过的内嵌脚本，并跑 tests/compose-standalone.sh。DOMAIN 为已有域名，DNS 更新交给外部 DDNS。
+应用的 cmd/quietzone/public_ip.go 通过三个 IPv4 HTTPS 来源取多数结果。每 5 分钟探测，失败保留缓存，冷启动无缓存时每 30 秒重试。runtime/public-ip 是单独共享的地址文件，sfu 只读。根目录 sfu-entrypoint.sh 通过 --node-ip 把有效地址交给 LiveKit，变化时重启中继进程。修改脚本须同步 compose.yaml 中转义过的内嵌脚本，并跑 tests/compose-standalone.sh 和 tests/sfu-watch.sh。DOMAIN 为已有域名，DNS 更新交给外部 DDNS。
 
-## 部署端口（PR #11 已合并）
+## 部署端口
 
-新装可单独使用 deploy/compose.yaml 和本地 .env，详见 deploy/README.md。默认 profile 通过 extends 选择 SELF_SIGNED=true 或 false，运行 lab、sfu、stun 三个服务；STUN 由内置 coturn 提供，`STUN=local` 按当前公网 IPv4 生成地址，默认 UDP 3478。旧仓库部署与免 Git 部署配置独立。start.sh 也支持 SELF_SIGNED，省略时保留已有模式。start.sh 通过 WEB_PORT、MEDIA_TCP_PORT、MEDIA_UDP_PORT 指定本机端口，未指定沿用已有配置。详见 README 的 NAT 示例。媒体端口变化时通过 private/.recreate-sfu 标记重建，失败后下次启动重试。不得将 private 下的配置或标记提交到仓库。
+使用根目录 `compose.yaml` 与同目录 `.env`，详见 `DEPLOY.md`。默认 profile 通过 extends 选择 `SELF_SIGNED=true` 或 `false`，运行 lab、sfu、stun 三个服务；STUN 由内置 coturn 提供，`STUN=local` 按当前公网 IPv4 生成地址，默认 UDP 3478（`STUN_PORT` 可改端口），外部 STUN URL 或留空仍受支持。端口与防火墙说明见 `DEPLOY.md`，配置模板见 `compose.yaml`；不得提交 `.env`、`tls/`、`data/` 或 `runtime/`。
 
 ## 成员进出中文语音提示
 
@@ -44,7 +44,7 @@ AFK、可选端到端加密（E2EE）尚未排期。Silero VAD 和项目许可�
 Go 服务和 Vue 频道树是唯一应用入口。旧 Node 05a 单房间原型已从主分支清理，可从 Git 历史找回。frontend/room.css 仍由 tree.ts 引用。保留 /lab/ 和 /probe-page。旧版本部署记录详见 PROGRESS.md。
 
 - Dockerfile 的 Node 阶段编译 frontend/tree.ts 和 Tree.vue，Go 阶段交叉编译 cmd/quietzone。最终镜像从 scratch 启动 /quietzone -container，使用文件系统中的前端和 AI 资源。模型由 prepare.sh 在 CI 中构建，手动构建先按 README 准备资源。
-- Linux 双容器服务名继续用 lab、sfu。private/lab.env 的 ADMIN、PIN、STUN、SECRET 兼容旧版。tls/ 保留证书；新 data/ 保存 SQLite。已有独立部署须自行确认数据库路径后停服备份导入，不要盲目替换。外部 LiveKit 配置用 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET 覆盖默认值。
+- 部署服务为 lab、sfu、stun（host 网络）。tls/ 保存证书，data/ 保存 SQLite，runtime/ 共享 public-ip；.env 与运行时数据不提交。已有独立部署须自行确认数据库路径后停服备份导入，不要盲目替换。
 - cmd/quietzone/deploy.go 管理启动模式、证书、诊断和安全响应头。无 -container 的开发入口只监听本机。代理必须保留原 Host 并支持 WebSocket。/rtc 和 /api/direct 经过 Go 会话验证，不允许反代绕过 Go。
 - 主分支发布 latest、sha-完整提交号；dev 分支推送发布 dev；v 标签发布同名镜像。应用镜像与测试服实际版本分别确认。测试方法见 README，进度以 PROGRESS.md 顶部为准。
 
@@ -86,7 +86,7 @@ POST /api/moderate 限管理员，mute / release 均撤销旧连接、递增语�
 
 切换模型或 WebGPU 初始化回退仍会重建 Worker 和推理会话，不保留模型状态。`/lab/` 的 ONNX 与 WASM 使用浏览器私有 HTTP 缓存及基于内容的 SHA-256 ETag；内容不变时返回无响应体的 304，内容变化时返回新文件。HTML、脚本、信令与音频数据的缓存策略不变。若反代改写 Cache-Control 或移除 ETag，需按进度文档检查浏览器网络记录。
 
-部署管理员可在 `private/lab.env` 分别设置 `RNNOISE_MODEL_URL`、`GTCRN_MODEL_URL`、`DPDFNET_MODEL_URL`。服务端提供无缓存的来源清单，CDN 源仅加入降噪 Worker 的 `connect-src`。浏览器直连 HTTPS CDN，拒绝重定向，以镜像内对应文件的 SHA-256 为准；留空走同源，不做失败回退。不要把运行库或通话音频迁到此下载路径。配置与 CORS 要求见 README。
+部署管理员可在部署目录 `.env` 中分别设置 `RNNOISE_MODEL_URL`、`GTCRN_MODEL_URL`、`DPDFNET_MODEL_URL`。服务端提供无缓存的来源清单，CDN 源仅加入降噪 Worker 的 `connect-src`。浏览器直连 HTTPS CDN，拒绝重定向，以镜像内对应文件的 SHA-256 为准；留空走同源，不做失败回退。不要把运行库或通话音频迁到此下载路径。配置与 CORS 要求见 README。
 
 ## 迁移前 Go 独立测试服记录 · 2026-12-13
 

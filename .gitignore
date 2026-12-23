@@ -1,5 +1,4 @@
 tls/
-private/
 .env
 *.pem
 *.key
@@ -24,5 +23,3 @@ lab/livekit.js
 *.sqlite*
 
 /runtime/
-/deploy/runtime/
-/deploy/data/

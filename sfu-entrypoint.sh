@@ -1,10 +1,7 @@
 #!/bin/sh
 set -eu
-# The standalone file passes the mode directly. Legacy installs supply a YAML file.
-if [ "${1:-}" = --config ]; then
-  if ! grep -qx '  # quietzone:auto' "$2"; then exec /livekit-server "$@"; fi
-elif [ "${QZ_PUBLIC_IP:-}" != auto ]; then
-  exec /livekit-server "$@" --node-ip "${QZ_PUBLIC_IP:?missing PUBLIC_IP}"
+if [ "${QZ_PUBLIC_IP:-}" != auto ]; then
+  exec /livekit-server --node-ip "${QZ_PUBLIC_IP:?missing PUBLIC_IP}"
 fi
 read_ip() {
   awk -F. 'NR==1 && NF==4 {
@@ -23,7 +20,7 @@ trap 'stop; exit 0' TERM INT
 while :; do
   ip=$(read_ip)
   if [ -z "$ip" ]; then sleep 2; continue; fi
-  /livekit-server "$@" --node-ip "$ip" &
+  /livekit-server --node-ip "$ip" &
   child=$!
   while kill -0 "$child" 2>/dev/null; do
     sleep 2

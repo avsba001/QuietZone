@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cp deploy/sfu-entrypoint.sh deploy/compose.yaml "$tmp"
+cp sfu-entrypoint.sh compose.yaml "$tmp"
 cd "$tmp"
 unset COMPOSE_PROFILES WEB_PORT MEDIA_TCP_PORT MEDIA_UDP_PORT SELF_SIGNED QUIETZONE_TRUSTED_PROXIES STUN STUN_PORT
 unset RNNOISE_MODEL_URL GTCRN_MODEL_URL DPDFNET_MODEL_URL

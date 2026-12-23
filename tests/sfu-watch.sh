@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 dir=$(mktemp -d)
 pid=
 trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf "$dir"' EXIT
-sed -e "s|/livekit-server|$dir/server|g" -e "s|/run/quietzone/public-ip|$dir/ip|g" -e 's/sleep 2/sleep 0.05/g' deploy/sfu-entrypoint.sh >"$dir/watch"
+sed -e "s|/livekit-server|$dir/server|g" -e "s|/run/quietzone/public-ip|$dir/ip|g" -e 's/sleep 2/sleep 0.05/g' sfu-entrypoint.sh >"$dir/watch"
 cd "$dir"
 cat >server <<'MOCK'
 #!/bin/sh
