@@ -4,7 +4,7 @@ import {chatImage} from './chat'
 import {audio,gate,monitor} from './voice'
 import {denoise,type Model} from './denoise'
 import { mobile, startDirect } from './direct'
-import { Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
+import { Lock, Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, MicOff, PhoneOff, Volume2 } from 'lucide-vue-next'
 import { ChevronDown, ChevronRight, Headphones, UserRound, AudioLines, MessageSquare, Send, ImagePlus } from 'lucide-vue-next'
@@ -15,7 +15,7 @@ import { Menu, X, Sun, Moon, Users, Network, Sparkles } from 'lucide-vue-next'
 import VoiceLinks, {type LinkReport} from './VoiceLinks.vue'
 import {publishOptions,type Profile} from './profile'
 import {VoiceAnnouncements,preloadSpeech} from './notify'
-type Channel = { id: number; parent: number; name: string; audio:Profile;inherit:boolean }
+type Channel = { locked:boolean; passwordInherited:boolean; id: number; parent: number; name: string; audio:Profile;inherit:boolean }
 const editor=ref<InstanceType<typeof AudioProfile>>()
 type Member = { id: string; channel: number; name: string; admin: boolean; blocked:boolean;forced:boolean;muted:boolean;moderation:number;pref?:string }
 type ChatMessage = {id:number;image:string;name:string;text:string;at:string}
@@ -75,7 +75,7 @@ async function request<T>(endpoint: string, body?: object): Promise<T> {
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   if (body) headers['Content-Type'] = 'application/json'
   const res = await fetch(`/api/${endpoint}`, { headers, method: body ? 'POST' : 'GET', body: body && JSON.stringify(body) })
-  if (!res.ok) throw new Error((await res.text()).trim())
+  if (!res.ok) throw Object.assign(new Error((await res.text()).trim()), { status: res.status })
   return res.status === 204 ? undefined as T : res.json()
 }
 async function refresh() {
@@ -110,7 +110,48 @@ function join() {
     token = result.token; password.value = ''; connectEvents(); await refresh()
   })
 }
-function change(channel: number) { if (me.value && me.value.channel !== channel) return run(async () => { snapshot.value = await request<Snapshot>('switch', { channel }) }) }
+const accessDialog = ref<HTMLDialogElement>()
+const accessTarget = ref<Channel>()
+const accessMode = ref('enter'), accessPassword = ref(''), accessError = ref('')
+const rememberAccess = ref(false)
+function openAccess(c: Channel, edit = true) {
+  accessTarget.value = c
+  accessMode.value = edit ? (c.passwordInherited ? 'inherit' : 'set') : 'enter'
+  accessError.value = accessPassword.value = ''
+  rememberAccess.value = false
+  nextTick(() => accessDialog.value?.showModal())
+}
+function change(channel: number) {
+  if (!me.value || me.value.channel === channel) return
+  return run(async () => {
+    try {
+      snapshot.value = await request<Snapshot>('switch', { channel })
+    } catch (err) {
+      const c = snapshot.value.channels.find(item => item.id === channel)
+      if (!c || (err as {status?:number}).status !== 403) throw err
+      openAccess(c, false)
+    }
+  })
+}
+function submitAccess() {
+  const channel = accessTarget.value?.id, action = accessMode.value
+  const enter = action === 'enter'
+  return run(async () => {
+    accessError.value = ''
+    try {
+      snapshot.value = await request<Snapshot>(enter ? 'switch' : 'channel-password', {
+        channel, action, remember: enter && rememberAccess.value,
+        password: enter || action === 'set' ? accessPassword.value : undefined
+      })
+      accessDialog.value?.close()
+    } catch (err) {
+      accessError.value = err instanceof Error ? err.message : '操作失败'
+    } finally {
+      accessPassword.value = ''
+    }
+  })
+}
+
 function move() { return run(async () => { if (target.value && destination.value) snapshot.value = await request<Snapshot>('move', { member: selected.value, channel: destination.value }) }) }
 function leave() { return run(async () => { await request('leave', {}); closeEvents(); token = ''; selected.value = ''; snapshot.value={channels:[],members:[],self:'',revision:0}; await refresh() }) }
 const editing=ref(0), editError=ref('')
@@ -735,6 +776,26 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
 <div class="workspace desk" :data-theme="theme">
  <AudioProfile v-if="me?.admin" ref="editor" :save="saveAudio"/>
  <header class="top"><button class="open-channels icon-button" aria-label="打开频道列表" :aria-expanded="channelDrawer" @click="channelDrawer=true"><Menu/></button><div class="brand"><span class="mark"><AudioLines :size="21"/></span>QuietZone</div><span class="top-account">{{me?.name || '未加入'}} {{me?.admin?' · 管理员':''}}</span><button class="theme-button icon-button" :aria-label="theme==='dark'?'切换浅色主题':'切换深色主题'" @click="theme=theme==='dark'?'light':'dark'"><Sun v-if="theme==='dark'"/><Moon v-else/></button><button @click="openSettings"><Settings2/>设置</button></header>
+ <dialog ref="accessDialog" class="preferences" aria-labelledby="access-title" @close="accessPassword='';accessTarget=undefined" @cancel="busy && $event.preventDefault()">
+  <form v-if="accessTarget" @submit.prevent="submitAccess">
+   <h2 id="access-title">频道密码 · {{accessTarget.name}}</h2>
+   <label v-if="accessMode!=='enter'">访问方式
+    <select v-model="accessMode">
+     <option value="set">设置或更换独立密码</option>
+     <option v-if="accessTarget.parent" value="inherit">继承父频道密码</option>
+     <option value="clear">独立且无密码</option>
+    </select>
+   </label>
+   <label v-if="accessMode==='set'||accessMode==='enter'">{{accessMode==='enter'?'输入频道密码':'新频道密码'}}
+    <input v-model="accessPassword" type="password" required autofocus :autocomplete="accessMode==='enter'?'current-password':'new-password'">
+   </label>
+   <label v-if="accessMode==='enter'"><input type="checkbox" v-model="rememberAccess">在此浏览器记住 180 天</label>
+   <p v-else class="hint">保存会清除原独立密码和对应授权。已在频道内的成员可继续通话。</p>
+   <p v-if="accessError" role="alert">{{accessError}}</p>
+   <button type="button" :disabled="busy" @click="accessDialog?.close()">取消</button>
+   <button class="primary" :disabled="busy">{{accessMode==='enter'?'确认进入':'保存密码设置'}}</button>
+  </form>
+ </dialog>
  <dialog ref="settings" class="preferences" aria-labelledby="settings-title">
   <div class="section-heading"><h2 id="settings-title">设置</h2><button @click="settings?.close()">完成</button></div>
  <section v-if="me?.admin">
@@ -800,7 +861,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <div v-for="{channel:c,level,children} in rows" :key="c.id" class="branch" :style="{paddingLeft:Math.min(level*16,96)+'px'}">
  <div class="line" :class="[anchor===c.id?zone:'',{chosen:!target&&focusChannel?.id===c.id}]" @dragover="over($event,c.id)" @dragleave="depart($event,c.id)" @drop.prevent="drop($event,c.id)" @contextmenu.prevent="select(c.id);popup($event)">
  <button v-if="children" class="disclose" :aria-expanded="!collapsed.has(c.id)" :aria-label="'展开或折叠 '+c.name" @click="collapsed.has(c.id)?collapsed.delete(c.id):collapsed.add(c.id)"><ChevronRight v-if="collapsed.has(c.id)"/><ChevronDown v-else/></button><span v-else class="space"></span>
- <button class="tree-name" :draggable="!!me?.admin" @dragstart="drag=c.id;$event.dataTransfer?.setData('text/plain',String(c.id))" @dragend="resetDrag" @click="select(c.id)" @dblclick="change(c.id)" @keydown.enter.prevent="change(c.id)"><Headphones/>{{c.name}}</button>
+ <button class="tree-name" :draggable="!!me?.admin" @dragstart="drag=c.id;$event.dataTransfer?.setData('text/plain',String(c.id))" @dragend="resetDrag" @click="select(c.id)" @dblclick="change(c.id)" @keydown.enter.prevent="change(c.id)"><Lock v-if="c.locked" aria-label="密码保护"/><Headphones v-else/>{{c.name}}</button>
  <button v-if="me?.admin" :title="'管理 '+c.name" @click="select(c.id)"><Settings2/></button></div>
  <button v-for="m in snapshot.members.filter(m=>m.channel===c.id)" :key="m.id" class="tree-member" :class="{chosen:selected===m.id}" :draggable="canDragMember(m)" @dragstart="startMemberDrag($event,m)" @dragend="resetDrag" @click="pick(m)" @contextmenu.prevent="pick(m);popup($event)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/><MemberAvatar :name="m.name"/>{{m.name}}<small v-if="m.id===me?.id">你</small></button>
  </div>
@@ -831,6 +892,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <p class="hint">Opus · {{focusChannel.audio.level?`第 ${focusChannel.audio.level} 档`:'自定义'}} · {{focusChannel.audio.kbps}} kbps · {{focusChannel.audio.music?'音乐':'语音'}} · {{focusChannel.audio.stereo?'双声道':'单声道'}}{{focusChannel.inherit?' · 跟随父频道':''}}</p>
 
  <button v-if="focusChannel.id!==me.channel" class="primary" @click="change(focusChannel.id)"><Headphones/>进入频道</button>
+ <button v-if="me.admin&&node&&node.id!==1" @click="openAccess(node)"><Lock/>频道密码</button>
  <div v-if="me.admin&&node" class="tools"><button title="新增子频道" @click="edit('create',node.id)"><Plus/>新增子频道</button><button title="重命名" @click="edit('rename',node.id)"><Pencil/>重命名</button><button title="上移" :disabled="siblings[0]?.id===node.id" @click="edit('up',node.id)"><ArrowUp/>上移</button><button title="下移" :disabled="siblings.at(-1)?.id===node.id" @click="edit('down',node.id)"><ArrowDown/>下移</button><button title="删除频道" class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></div>
  <h2>频道成员 · {{snapshot.members.filter(m=>m.channel===focusChannel?.id).length}}</h2><button v-for="m in snapshot.members.filter(m=>m.channel===focusChannel?.id)" :key="m.id" @click="pick(m)"><MicOff v-if="isMuted(m)" :class="m.forced?'locked':'soft-muted'" :aria-label="m.forced?'管理员已闭麦':'已静音'"><title>{{m.forced?'管理员已闭麦':'已静音'}}</title></MicOff><span v-else class="lamp" :class="{talking:talking(m)}" :title="talking(m)?'正在发言':'无声音输入'"/>{{m.name}}</button></template>
  </div><p v-if="editError||status" role="alert">{{editError||status}}</p>
@@ -869,7 +931,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <button class="voice-disconnect" :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
  <div v-if="menu" class="popup" :style="{left:menu.x+'px',top:menu.y+'px'}">
  <template v-if="target"><button @click="change(target.channel)"><Headphones/>进入所在频道</button><button v-if="me?.admin&&target.id!==me.id" @click="moveHere(target.id)">移到我的频道</button></template>
- <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button @click="editor?.open(node)">频道音质</button><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
+ <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button v-if="node.id!==1" @click="openAccess(node)">频道密码</button><button @click="editor?.open(node)">频道音质</button><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
 </div></template>
 <style>
 .lamp{display:inline-block;width:11px;height:11px;flex:none;border-radius:50%;background:#8292ab66;border:1px solid #8292ab}

@@ -10,6 +10,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -20,11 +21,15 @@ import (
 )
 
 type channel struct {
-	Audio   audioProfile `json:"audio"`
-	Inherit bool         `json:"inherit"`
-	ID      int          `json:"id"`
-	Parent  int          `json:"parent"`
-	Name    string       `json:"name"`
+	Locked            bool `json:"locked"`
+	PasswordInherited bool `json:"passwordInherited"`
+	source            int
+	secret            credential
+	Audio             audioProfile `json:"audio"`
+	Inherit           bool         `json:"inherit"`
+	ID                int          `json:"id"`
+	Parent            int          `json:"parent"`
+	Name              string       `json:"name"`
 }
 
 type member struct {
@@ -52,14 +57,16 @@ type session struct {
 }
 
 type app struct {
-	title    string
-	pin      string
-	images   bool
-	revision uint64
-	chatID   uint64
-	db       *sql.DB
-	nextID   int
-	media    *mediaConfig
+	title             string
+	pin               string
+	images            bool
+	revision          uint64
+	chatID            uint64
+	db                *sql.DB
+	nextID            int
+	media             *mediaConfig
+	passwordThrottles map[string]passwordThrottle
+	trustedProxies    []netip.Prefix
 	sync.Mutex
 	channels []channel
 	sessions map[string]*session
@@ -116,6 +123,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
+		Remember                     bool
 		Anchor                       int
 		Audio                        audioProfile
 		Inherit                      bool
@@ -185,6 +193,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		peer.Blocked = input.Action == "block"
 		if peer.Blocked {
 			detachDirect(peer)
+		}
+	case "/api/channel-password":
+		if !a.configureAccess(w, key, self, input.Channel, input.Action, input.Password) {
+			return
 		}
 	case "/api/channel":
 		if self == nil || !self.Admin {
@@ -305,15 +317,11 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		found := false
-		for _, c := range a.channels {
-			if c.ID == input.Channel {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if findChannel(a.channels, input.Channel) == nil {
 			http.Error(w, "频道不存在", 404)
+			return
+		}
+		if r.URL.Path == "/api/switch" && !a.authorizeSwitch(w, r, key, self, input.Channel, input.Password, input.Remember) {
 			return
 		}
 		if target.Channel != input.Channel {
@@ -368,6 +376,11 @@ func main() {
 		a.pin = os.Getenv("PIN")
 	}
 	a.maxUsers = *maxUsers
+	proxies, err := parseTrustedProxies(os.Getenv("QUIETZONE_TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	a.trustedProxies = proxies
 	if url := os.Getenv("QUIETZONE_LIVEKIT_URL"); url != "" {
 		a.media = &mediaConfig{url, os.Getenv("LIVEKIT_API_KEY"), os.Getenv("LIVEKIT_API_SECRET")}
 		if a.media.key == "" || len(a.media.secret) < 32 || !(strings.HasPrefix(url, "wss://") || strings.HasPrefix(url, "ws://127.0.0.1:")) {

@@ -30,6 +30,9 @@ func (a *app) loadTree() error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if err := a.loadAccess(); err != nil {
+		return err
+	}
 	if err := a.loadAudio(); err != nil {
 		return err
 	}
@@ -140,10 +143,19 @@ func (a *app) placeChannel(action string, id int, name string, anchor int) error
 		return fail
 	}
 	defer tx.Rollback()
+	if err := resolveAccess(list); err != nil {
+		return err
+	}
 	if err := saveAudio(tx, list); err != nil {
 		return fail
 	}
 	if action == "delete" {
+		if _, err = tx.Exec("DELETE FROM channel_access WHERE id=?", id); err != nil {
+			return fail
+		}
+		if _, err = tx.Exec("DELETE FROM channel_grants WHERE source=?", id); err != nil {
+			return fail
+		}
 		if _, err = tx.Exec(`DELETE FROM channel_order WHERE id=?`, id); err != nil {
 			return fail
 		}

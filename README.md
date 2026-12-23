@@ -86,8 +86,9 @@ docker compose logs --tail 30 lab
 | QUIETZONE_TLS=proxy | 同时设置 QUIETZONE_LISTEN=127.0.0.1:8444，由宿主机反代终止 HTTPS |
 | QUIETZONE_TLS=disabled | 纯 HTTP/WS，仅限隔离测试；非本机浏览器通常无法使用麦克风，口令没有传输保护 |
 | QUIETZONE_LISTEN | 应用监听地址，默认 :8444 |
+| QUIETZONE_TRUSTED_PROXIES | 可选，逗号分隔的可信反代 IP 或 CIDR。仅当直连地址命中时才用 X-Forwarded-For 确定频道密码限流客户端（从右向左取首个不可信地址）；留空只按直连地址。反代必须覆盖或追加真实客户端地址，不能原样透传客户端自带值 |
 
-反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口。
+反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。反代部署时设置 QUIETZONE_TRUSTED_PROXIES，否则所有用户会共用代理地址的频道密码尝试额度。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口。
 
 ## 自定义降噪模型 CDN
 
