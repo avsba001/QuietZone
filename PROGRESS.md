@@ -1,5 +1,11 @@
 # 验证进度 · 2026-12-23
 
+## 2026-12-23 · 正式服务器部署最新代码与 LiveKit 1.14.1
+
+- 正式服务器 `/opt/quietzone` 升级应用镜像到 `sha-f7600b4894dac149f6eb3aa6a7955b8f190a4d42`（PR #11 后端；合并后的文档提交 `169ec98` 不改变镜像），LiveKit 从 `v1.14.0` 升级到 `v1.14.1`。保持现有 Compose 结构、端口、证书、`private/lab.env` 与数据不变，未切换单文件部署，也未启用 `PUBLIC_IP=auto`。
+- 部署前备份到 `backups/before-f7600b4.KrzUFv`（compose.yaml、image-ids.txt、images.txt、channels.sqlite）；加载镜像 ID：应用 `sha256:cc1a5da2575db5e1f53de81e975d74cf31162e59fe2e06e589c490213d3bc664`，LiveKit `sha256:ecf71e0aab7f679f5b249d24f6319f7312933556d93c15403ac9e0c38ad291ed`。仅重建 `lab` 和 `sfu`，`stun` 容器未重建。
+- `check.sh` 通过（4 个频道、HTTPS 页面/脚本/模型来源 200、证书 IP 匹配、STUN 回环）；LiveKit 启动日志确认版本 `1.14.1`、nodeIP `203.135.99.6`、TCP/UDP 媒体端口 `11267`。Playwright 外网回归聊天正常，3.5 秒双端入站 RTP 增量 92/88（149→241、198→286），本次候选对使用 TCP 11267 中继路径；UDP 外部路径未在本次回归中单独选中。
+
 ## 2026-12-23 · 主 README 切换为单文件 Compose 主部署
 
 - 主 README 只保留单文件 Docker Compose 部署说明，删除旧仓库及 `private/lab.env` 相关说明；单文件 `.env` 变量表、操作步骤和单文件部署教程保持完整。
