@@ -6,21 +6,10 @@
 
 [接手入口](AGENTS.md) · [技术交接](HANDOFF.md) · [验证进度](PROGRESS.md) · [模型来源](SOURCES.md)
 
-## 免 Git 部署（推荐新装）
+## docker 部署（推荐新装）
 
 Linux 安装 Docker Compose v2.24.4+ 后，单独下载 [compose.yaml](deploy/compose.yaml)，按 [免 Git 部署教程](deploy/README.md) 在同目录生成 .env，执行 `docker compose up -d`。仅启动 QuietZone 和 LiveKit。支持 PUBLIC_IP=auto 动态探测、固定 IPv4、自定义端口、默认自动自签和宿主机 Nginx 反代。[AI 部署任务书](deploy/AI-DEPLOY.md)。此方案与下文的仓库启动脚本二选一，配置文件不同。
 
-## Linux 仓库部署
-
-需要 Git、OpenSSL、Docker Engine 和 Docker Compose v2。使用 Linux host 网络，先确认端口空闲。请把示例 IP 换成客户端能够访问的服务器 IPv4。
-
-```bash
-git clone https://github.com/avsba001/QuietZone.git
-cd QuietZone
-bash start.sh 192.0.2.10
-docker compose ps
-docker compose logs --tail 30 lab
-```
 
 首次启动生成 private/lab.env、private/livekit.yaml 和 TLS 证书。脚本显示 ADMIN，仅限管理员使用。PIN 默认为空，访客输入昵称即可进入。已有 PIN 会继续生效。服务目前限可信小范围测试，公网部署请设置 PIN 并限制可访问源。禁止公开 private、tls、data、日志中的令牌和口令。
 
@@ -33,61 +22,6 @@ docker compose logs --tail 30 lab
 | TCP 7881 / UDP 7882 | LiveKit 媒体，NAT 后请原端口映射 |
 | 127.0.0.1:7880 | LiveKit 内部 API，只允许本机访问 |
 
-### 仓库方式选择公网地址
-
-首次安装和已有实例更改地址均可用以下命令（任选其一）。手动模式仍可在首次安装时使用位置参数。后续不传变量会沿用保存的配置。
-
-```bash
-# 动态公网，DOMAIN 是可选的已有 DDNS 域名
-PUBLIC_IP=auto DOMAIN=voice.example.com bash start.sh
-# 固定公网或指定 NAT 入口，清除域名
-PUBLIC_IP=192.0.2.10 DOMAIN= bash start.sh
-```
-
-自动模式需要新版镜像和配套的 compose.yaml、deploy/sfu-entrypoint.sh。每 5 分钟核对地址，变化时重启 LiveKit 进程。请查看[探测来源、缓存与证书说明](deploy/README.md#自动探测还是手动填写)。共享 NAT 入口和出口不同时请手动指定。DOMAIN 只影响应用证书，不更新 DNS。
-
-### 自签 HTTPS 开关（仓库启动脚本）
-
-新装默认 SELF_SIGNED=true。已有实例不指定时，保留当前证书模式，包括 custom。可与三个端口变量一起传入。
-
-```bash
-# 新装，使用宿主机 Nginx 反代到 http://127.0.0.1:11266
-SELF_SIGNED=false WEB_PORT=11266 bash start.sh 192.0.2.10
-
-# 已有代理实例切回应用自签 HTTPS，恢复对外监听
-SELF_SIGNED=true bash start.sh
-```
-
-显式切换将重设 QUIETZONE_TLS 和可信代理配置。false 使用 proxy，仅信任 127.0.0.1；true 使用 auto 并清除反代信任。自备证书用户请先备份并按下方配置节维护。此开关不安装 Nginx，不删除证书。
-
-### 自定义端口和 NAT 快速部署
-
-三个可选变量均为**本机监听端口**，在运行 start.sh 时传入，无需编辑 Compose、重新编译或安装 Nginx。初次访问使用应用自动生成的自签 HTTPS 证书。首次默认 PIN 为空，开放公网前请按下方配置说明设置访客口令并限制来源。
-
-| 启动变量 | 首次默认 | 持久化位置 |
-| --- | --- | --- |
-| WEB_PORT | 8444/TCP | private/lab.env 的 QUIETZONE_LISTEN |
-| MEDIA_TCP_PORT | 7881/TCP | private/livekit.yaml 的 rtc.tcp_port |
-| MEDIA_UDP_PORT | 7882/UDP | private/livekit.yaml 的 rtc.udp_port |
-
-在仓库目录选用以下一条命令。新装请替换示例公网 IPv4，媒体端口按服务商实际分配值填写。
-
-```bash
-# 新装，Web 11266，媒体 TCP 11267 和 UDP 11268
-WEB_PORT=11266 MEDIA_TCP_PORT=11267 MEDIA_UDP_PORT=11268 bash start.sh 192.0.2.10
-
-# 已有实例只改网页端口，保留原监听地址和媒体端口
-WEB_PORT=11266 bash start.sh
-
-# 日常启动，沿用上次保存的端口
-bash start.sh
-```
-
-例如公网 11266 → 本机 8444，保持 WEB_PORT 默认即可。公网 11266 → 本机 11266 时设置 WEB_PORT=11266。两种情况均访问 `https://公网IP:11266/`。NAT 下媒体 TCP、UDP 分别按同号映射，记得同步安全组和主机防火墙。关闭公网 7880。端口范围 1–65535，两个 TCP 端口不可相同或占用内部 TCP 7880。请先确认端口空闲。
-
-变量通过命令前缀传入，单独写进根目录 .env 不生效。已有实例不传的端口保持原配置。脚本沿用原有镜像拉取和启动流程，修改媒体端口会重建服务并中断通话。手工定制了复杂 LiveKit YAML 时请先备份，并按实际结构维护。使用外部反代时，WEB_PORT 修改的是应用上游端口，需要同步反代，保持回环监听。
-
-管理员右键管理频道和音质，支持拖拽移动成员。默认全服 10 人，PC 默认开启 P2P，双方均允许 才会交换候选，最多 8 条。P2P 可能暴露公网地址，关闭后仍可能用 UDP。手机仅走 SFU。STUN 默认使用 Google，可在 private/lab.env 中修改或置空。频道音质支持继承、Opus 十档与自定义 6–320 kbps，默认 48 kbps 为发送上限。PC 通话可选择三种本地降噪，默认 DPDFNet，双声道和音乐模式绕过。多线程和 WebGPU 仅在实验室提供。
 
 ## 加入频道
 
@@ -114,22 +48,6 @@ bash start.sh
 - 频道树中的绿灯表示检测到声音。其他成员的指示取自本机收到的音频，仅当前通话频道可用。点击成员调节本地音量（0–200%），0% 表示仅自己听不到。超过 100% 可能失真。音量按对方的浏览器随机标识保存在本机，对方改昵称仍生效，换浏览器或清除站点数据后会重置。
 - 管理员点击成员 → 强制闭麦。对方会断开直连并以只听权限重连，可能短暂中断收听。已启动的麦克风和降噪 Worker 在同频道闭麦期间保留，解除后需本人取消静音。状态由 WebSocket 推送。限制只作用于本次登录，退出重新加入后失效。
 
-## 从 05a 升级
-
-1. 记下当前 `docker compose images` 和 `git rev-parse HEAD`，备份 private/、tls/ 和已有 data/。不要在启动后覆盖这些目录。旧版 05a 没有频道数据库，首次运行新镜像将生成 data/channels.sqlite。
-2. 独立 Go 测试服的数据库不会自动导入。若要沿用，请先停止写入，用 SQLite 的 .backup 复制到空的 data/channels.sqlite。不得直接覆盖现有库。启动脚本检测到 private/channels.sqlite 且目标不存在时会暂停以免误建空库。
-3. 进入原仓库，执行下面的升级命令。已有配置无需重输 IP。升级会中断当前语音会话。
-
-```bash
-git pull --ff-only
-bash start.sh
-docker compose ps
-docker compose logs --tail 30 lab
-```
-
-保留服务名 lab 和 sfu。数据库目录挂载至 /data，证书挂载至 /suite/tls。应用升级可只运行 `docker compose pull lab && docker compose up -d --no-deps lab`。停止使用 `docker compose down`。
-
-回滚时在项目根目录 .env 设置 QUIETZONE_TAG=sha-完整提交号，执行上述只更新应用的命令。旧 05a 可使用 sha-9311a47b98fe9a4194905ff4e2375c0f7cfe27c6（以已发布标签为准）。旧版不读 Go 频道库。切回新版本前去掉固定标签。若曾迁移数据库结构，使用与目标版本对应的停服备份。
 
 ## 配置
 
@@ -166,24 +84,7 @@ DPDFNET_MODEL_URL=https://cdn.example.com/quietzone/dpdfnet_baseline.onnx
 - CDN 须直接返回文件（不重定向），使用浏览器信任的 HTTPS 证书，并发送 `Access-Control-Allow-Origin: *` 或允许 QuietZone 页面来源。建议为版本化文件开启 CDN 缓存。RNNoise 的 `rn.wasm` 包含模型及其推理代码；ONNX Runtime、Worker 和通话资源仍由容器提供。
 - 下载地址会公开给访问降噪实验室的浏览器，不要在 URL 中放访问令牌或其他密钥。客户端直接连接 CDN，CDN 可见客户端地址，但不会收到麦克风音频。
 
-## 开发和发布
 
-需要 Go 1.25、Node 22、Python 3、Bash、OpenSSL、curl、tar、unzip 和 sha256sum。前端构建产物和模型均不入 Git。前端只有频道树入口。LiveKit 客户端由 npm 锁文件管理，随 Vue 打包。
-
-```bash
-npm ci
-npm run build
-bash tests/check.sh
-go test ./...
-npx playwright install chromium --only-shell
-node tests/channels.mjs
-python3 -m venv /tmp/quietzone-build
-source /tmp/quietzone-build/bin/activate
-pip install ziglang==0.13.0
-bash prepare.sh
-node tests/wasm.cjs
-docker build -t quietzone:local .
-bash tests/container.sh quietzone:local
 ```
 
 本机预览 go run ./cmd/quietzone 默认仅监听 127.0.0.1:8445。启用媒体需配置 QUIETZONE_LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET。设 LIVEKIT_BIN 指向 LiveKit 1.9.9 后用 QUIETZONE_TEST_DENOISE=1 node tests/media.mjs 做本机回归。
