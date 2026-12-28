@@ -1,5 +1,13 @@
 # 验证进度 · 2026-12-28
 
+## 2026-12-28 · TeamSpeak 3 方案 B 可行性调研（分支 feat/ts3-bridge，未并入 main）
+
+- 仅在 `feat/ts3-bridge` 分支推进，未改主线和生产部署。核查官方 TS3 Server 3.13.9：归档 SHA-256 与下载页一致；许可为非商业 Unlicensed 一个虚拟服务器最多 32 槽，官方 SDK 需单独付费授权，商业部署前需确认。
+- 选中 `@honeybbq/teamspeak` 1.0.0-beta.34（MIT、纯 TS，支持逐用户语音/身份导出）做首轮研究；同作者 Go 版本要求 Go 1.26，暂不接入。`@livekit/rtc-node` 1.2.4 作为后续 LiveKit 媒体候选。
+- 新增 `bridge/ts3/spike` 与分支专用 `.github/workflows/ts3-bridge-spike.yml`：GitHub Actions 启动官方 `teamspeak:3.13.9` 容器，连接四个独立身份（两个拟作网页用户、两个拟作 TS3 用户），断言四 clientID 互异、两个发送者的帧分别被两个监听者按发送者收到且无自回声。commit `10d1615` 的工作流通过。
+- 结论：多身份并发和逐发言者转发在 TS3 侧可行；尚未接 LiveKit、未实现合成成员、静音/音量或 Compose 启用，不等于首轮验收通过。本机 Windows TS3 在 DSH 沙箱中因 accounting 管道拒绝访问而退出（0xc0000409），故用 GitHub Actions runner 验证。
+- 首阶段架构、身份映射、故障隔离和后续门禁写入 [docs/ts3-bridge/README.md](docs/ts3-bridge/README.md)。重连/快速建连会触发 TS3 antiflood 3329，探针等待就绪并拉开间隔。
+
 ## 2026-12-28 · 确认 TeamSpeak 3 可选桥接方案 B
 
 - 在 [开发交接](HANDOFF.md) 的阶段性开发顺序下记录独立可选扩展，默认关闭，主线仍优先网络诊断与弱网优化。
