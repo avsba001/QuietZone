@@ -74,6 +74,11 @@ try {
     for (const stop of stops) stop()
   }
   console.log('SPIKE PASS: four independent TS3 identities relayed voice with per-speaker attribution')
+} catch (error) {
+  console.error(error)
+  const details = String(error?.stack || error).replace(/%/g, '%25').replace(/\r?\n/g, ' | ').slice(0, 4000)
+  console.log(`::error title=TS3 spike::${details}`)
+  process.exitCode = 1
 } finally {
   await Promise.allSettled(clients.map(client => client.disconnect()))
 }
