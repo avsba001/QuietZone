@@ -132,6 +132,10 @@ test('2 web + 2 TS3 members reconcile across QuietZone and TeamSpeak 3', { skip:
     await until('native TS3 view drops the bridge identities after stop', async () => {
       return JSON.stringify(namesInTs3View(ts3D)) === JSON.stringify(['TS3 D'])
     })
+  } catch (error) {
+    const detail = String(error?.stack || error).replace(/%/g, '%25').replace(/\r?\n/g, ' | ').slice(0, 3500)
+    console.log('::error title=TS3 presence integration::' + detail)
+    throw error
   } finally {
     clearInterval(keepAlive)
     if (bridge) await bridge.stop().catch(() => {})
