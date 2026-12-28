@@ -32,3 +32,65 @@ jobs:
         env:
           TEAMSPEAK_ADDR: 127.0.0.1:9987
         run: node bridge/ts3/spike/spike.mjs
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Go tests and vet
+        run: |
+          go test ./...
+          go vet ./...
+      - name: Install bridge module
+        run: npm ci --prefix bridge/ts3 --no-audit --no-fund
+      - name: Node unit tests
+        run: npm test --prefix bridge/ts3
+
+  ts3-presence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      QUIETZONE_BRIDGE_TOKEN: bridge-${{ github.run_id }}
+      QUIETZONE_ADMIN: admin-${{ github.run_id }}
+    services:
+      ts3:
+        image: teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad
+        env:
+          TS3SERVER_LICENSE: accept
+        ports:
+          - 9987:9987/udp
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install bridge module
+        run: npm ci --prefix bridge/ts3 --no-audit --no-fund
+      - name: Build QuietZone test server
+        run: go build -o "$RUNNER_TEMP/quietzone" ./cmd/quietzone
+      - name: Start QuietZone test server
+        run: |
+          "$RUNNER_TEMP/quietzone" -listen 127.0.0.1:18445 -db :memory: -max-users 10 > "$RUNNER_TEMP/quietzone.log" 2>&1 &
+          for i in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:18445/api/tree >/dev/null; then exit 0; fi
+            sleep 0.2
+          done
+          cat "$RUNNER_TEMP/quietzone.log"
+          exit 1
+      - name: Let the TeamSpeak service become ready
+        run: sleep 12
+      - name: Run 2+2 presence integration
+        env:
+          TS3_ADDR: 127.0.0.1:9987
+          QZ_URL: http://127.0.0.1:18445
+          QZ_BRIDGE_TOKEN: ${{ env.QUIETZONE_BRIDGE_TOKEN }}
+        run: node --test bridge/ts3/test/presence.integration.test.mjs

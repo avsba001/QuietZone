@@ -1,0 +1,12 @@
+{
+  "name": "quietzone-ts3-bridge",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@honeybbq/teamspeak": "1.0.0-beta.34"
+  }
+}

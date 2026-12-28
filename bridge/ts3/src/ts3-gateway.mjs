@@ -1,0 +1,41 @@
+import { ClientType } from '@honeybbq/teamspeak'
+import { Client } from '@honeybbq/teamspeak/client'
+import { bridgeNickname } from './names.mjs'
+
+const timeout = () => AbortSignal.timeout(15_000)
+
+export class TeamspeakGateway {
+  constructor ({ address, identityStore, serverPassword = '', defaultChannel = '' }) {
+    this.address = address
+    this.identityStore = identityStore
+    this.serverPassword = serverPassword
+    this.defaultChannel = defaultChannel
+  }
+
+  async connectWeb (memberId, name) {
+    const client = new Client(this.identityStore.getOrCreate(memberId), this.address, bridgeNickname(name), {
+      ...(this.serverPassword ? { serverPassword: this.serverPassword } : {}),
+      ...(this.defaultChannel ? { defaultChannel: this.defaultChannel } : {}),
+    })
+    await client.connect({ signal: timeout() })
+    await client.view.whenReady({ signal: timeout() })
+    const handle = {
+      memberId,
+      name,
+      client,
+      get clientID () { return client.clientID },
+    }
+    return handle
+  }
+
+  async disconnectWeb (handle) {
+    await handle.client.disconnect().catch(() => {})
+  }
+
+  async roster (handles) {
+    if (handles.length === 0) return []
+    const view = handles[0].client.view
+    const channelID = handles[0].client.channelID
+    return view.clientsIn(channelID).filter(entry => entry.type === ClientType.Voice)
+  }
+}

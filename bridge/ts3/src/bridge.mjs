@@ -1,0 +1,82 @@
+import { memberIdForTs3, bridgeNickname } from './names.mjs'
+
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+export function virtualMembers (entries, ownClientIds, channel) {
+  const out = []
+  const seen = new Set()
+  for (const entry of entries) {
+    const clientID = entry.clientID ?? entry.id
+    if (ownClientIds.has(clientID)) continue
+    const id = memberIdForTs3(entry.uid || entry.databaseID || clientID)
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, name: bridgeNickname(entry.name ?? entry.nickname), channel })
+  }
+  return out
+}
+
+export class PresenceBridge {
+  constructor ({ quietzone, gateway, channelId, connectDelayMs = 800, sleep = defaultSleep, log = console }) {
+    this.quietzone = quietzone
+    this.gateway = gateway
+    this.channelId = channelId
+    this.connectDelayMs = connectDelayMs
+    this.sleep = sleep
+    this.log = log
+    this.clients = new Map()
+  }
+
+  async tick () {
+    const snapshot = await this.quietzone.snapshot()
+    const desired = new Map(
+      snapshot.members
+        .filter(member => !member.bridge && member.channel === this.channelId)
+        .map(member => [member.id, member]),
+    )
+
+    for (const [id, handle] of [...this.clients]) {
+      if (desired.has(id)) continue
+      await this.gateway.disconnectWeb(handle)
+      this.clients.delete(id)
+    }
+
+    for (const [id, member] of desired) {
+      if (this.clients.has(id)) continue
+      const handle = await this.gateway.connectWeb(id, member.name)
+      this.clients.set(id, handle)
+      if (this.connectDelayMs > 0) await this.sleep(this.connectDelayMs)
+    }
+
+    const ownClientIds = new Set()
+    for (const handle of this.clients.values()) {
+      if (handle.clientID !== undefined) ownClientIds.add(handle.clientID)
+    }
+    const entries = await this.gateway.roster([...this.clients.values()])
+    const virtual = virtualMembers(entries, ownClientIds, this.channelId)
+    await this.quietzone.replaceBridgeMembers(virtual)
+    return { webMembers: this.clients.size, ts3Members: virtual.length }
+  }
+
+  async run (signal, intervalMs = 1000) {
+    while (!signal.aborted) {
+      try {
+        await this.tick()
+      } catch (error) {
+        this.log.error('TS3 bridge tick failed:', error?.message || error)
+      }
+      if (signal.aborted) break
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, intervalMs)
+        signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+      })
+    }
+  }
+
+  async stop () {
+    const handles = [...this.clients.values()]
+    this.clients.clear()
+    for (const handle of handles) await this.gateway.disconnectWeb(handle)
+    await this.quietzone.replaceBridgeMembers([])
+  }
+}

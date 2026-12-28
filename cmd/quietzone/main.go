@@ -39,6 +39,7 @@ type member struct {
 	Forced     bool   `json:"forced"`
 	Moderation uint64 `json:"moderation"`
 	Blocked    bool   `json:"blocked"`
+	Bridge     bool   `json:"bridge,omitempty"`
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	Channel    int    `json:"channel"`
@@ -68,6 +69,8 @@ type app struct {
 	media             *mediaConfig
 	passwordThrottles map[string]passwordThrottle
 	trustedProxies    []netip.Prefix
+	bridgeToken       string
+	bridgeMembers     map[string]bridgeMember
 	sync.Mutex
 	channels []channel
 	sessions map[string]*session
@@ -134,6 +137,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		Title                        *string
 		Report                       *linkReport
 		Channel                      int
+		Members                      []bridgeMemberInput
 	}
 	if !isRead {
 		if !strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]), "application/json") {
@@ -155,6 +159,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		self.seen = now
 	}
 	switch r.URL.Path {
+	case "/api/bridge/members":
+		if !a.replaceBridgeMembers(w, r, input.Members) {
+			return
+		}
 	case "/api/direct-policy", "/api/moderate":
 		if self == nil || !self.Admin {
 			http.Error(w, "需要管理员权限", 403)
@@ -384,6 +392,7 @@ func main() {
 		log.Fatal(err)
 	}
 	a.trustedProxies = proxies
+	a.bridgeToken = os.Getenv("QUIETZONE_BRIDGE_TOKEN")
 	if url := os.Getenv("QUIETZONE_LIVEKIT_URL"); url != "" {
 		a.media = &mediaConfig{url, os.Getenv("LIVEKIT_API_KEY"), os.Getenv("LIVEKIT_API_SECRET")}
 		if a.media.key == "" || len(a.media.secret) < 32 || !(strings.HasPrefix(url, "wss://") || strings.HasPrefix(url, "ws://127.0.0.1:")) {

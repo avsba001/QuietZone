@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image/jpeg"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -60,6 +61,14 @@ func (a *app) state(self *session) []byte {
 		}
 		members = append(members, m)
 	}
+	bridged := make([]string, 0, len(a.bridgeMembers))
+	for id := range a.bridgeMembers {
+		bridged = append(bridged, id)
+	}
+	sort.Strings(bridged)
+	for _, id := range bridged {
+		members = append(members, a.bridgeMembers[id].member)
+	}
 	id := ""
 	var epoch uint64
 	if self != nil {
@@ -91,6 +100,9 @@ func (a *app) expire(now time.Time) {
 			a.removeSession(key, s)
 			changed = true
 		}
+	}
+	if a.expireBridgeMembers(now) {
+		changed = true
 	}
 	if changed {
 		a.notify()
