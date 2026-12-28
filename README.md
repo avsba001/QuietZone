@@ -40,7 +40,7 @@ docker compose logs --tail 30 lab sfu stun
 
 - `PUBLIC_IP=auto` 动态探测公网 IPv4，或改为真实入口 IPv4；`DOMAIN` 为已有域名，可留空，DDNS 需另行维护。
 - 三个端口默认 8444 / 7881 / 7882（以上示例为 11266 / 11267 / 11268），内置 STUN 默认 UDP 3478（`STUN_PORT`）；均为宿主机实际监听端口，NAT 映射和防火墙按 `DEPLOY.md` 配置，不要公开 7880/TCP。启动后访问 `https://入口IP:WEB_PORT/`。
-- `SELF_SIGNED=true` 自动管理自签 HTTPS；`SELF_SIGNED=false` 仅监听 127.0.0.1 供同机 Nginx 反代。`QZ_ADMIN`、`QZ_PIN`、`QZ_SECRET` 只保存在服务器 `.env`，禁止提交或公开。
+- `SELF_SIGNED=true` 自动管理自签 HTTPS；`SELF_SIGNED=false` 仅监听 127.0.0.1 供同机 Nginx 反代。`QZ_ADMIN`、`QZ_SECRET` 必填；`QZ_PIN` 可留空（留空时访客无需口令），三者只保存在服务器 `.env`，禁止提交或公开。
 
 | 地址或端口（以示例端口为例） | 用途 |
 | --- | --- |
@@ -90,7 +90,8 @@ docker compose logs --tail 30 lab sfu stun
 | SELF_SIGNED | 仅 `true`/`false`，默认 `true` | `true` 映射 `QUIETZONE_TLS=auto`；`false` 映射 `proxy` 且仅监听 127.0.0.1 |
 | WEB_PORT | 默认 8444 | 应用本机监听端口，映射为 `QUIETZONE_LISTEN` |
 | MEDIA_TCP_PORT / MEDIA_UDP_PORT | 默认 7881 / 7882 | LiveKit 的 `rtc.tcp_port` / `rtc.udp_port` |
-| QZ_ADMIN / QZ_PIN / QZ_SECRET | 必填 | 分别映射为容器 `ADMIN` / `PIN` / `SECRET`；`QZ_SECRET` 同时用作 LiveKit `voicekey` |
+| QZ_ADMIN / QZ_SECRET | 必填 | 分别映射为容器 `ADMIN` / `SECRET`；`QZ_SECRET` 同时用作 LiveKit `voicekey` |
+| QZ_PIN | 可选，默认空 | 访客口令，映射为容器 `PIN`；留空时访客无需口令即可加入，管理员仍需 `QZ_ADMIN` |
 | STUN | 默认 `local` | `local` 使用内置 STUN，按 `PUBLIC_IP` 或自动探测到的当前公网 IPv4 生成地址；填完整 `stun:host:port` 使用外部服务；留空关闭 |
 | STUN_PORT | 默认 3478 | 内置 coturn 的 UDP 监听端口，`STUN=local` 时用于生成 STUN 地址 |
 | QUIETZONE_DISABLE_P2P | 默认 0 | 设为 1 时全服禁用 P2P |

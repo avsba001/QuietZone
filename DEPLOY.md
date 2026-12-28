@@ -38,7 +38,7 @@ EOF_ENV
 - 如果公网 TCP 11266 映射到本机 TCP 8444，设 WEB_PORT=8444，浏览器仍访问 11266。媒体端口分别按同号映射，示例为 TCP 11267、UDP 11268；内置 STUN 默认 UDP 3478，可直接放行 `STUN_PORT`。不要公开 7880。
 - `SELF_SIGNED=true` 为默认值，由 QuietZone 自动生成并复用自签证书。通过可信 SSH 终端运行 `openssl x509 -in tls/cert.pem -noout -fingerprint -sha256`，核对浏览器证书指纹。需要浏览器默认信任时使用域名证书和反代。
 - `SELF_SIGNED=false` 供同一宿主机的 Nginx 使用。应用仅在 127.0.0.1 提供 HTTP，外部由 Nginx 终止 HTTPS。只放行外部 HTTPS、媒体端口和 STUN UDP 端口，不要放行后端 Web 端口。此模式不自动安装 Nginx。使用小写 true 或 false。
-- QZ_ADMIN 为管理员口令，QZ_PIN 为访客口令，QZ_SECRET 是内部密钥。只给朋友访客口令。不要公开 .env 或完整的 docker compose config 输出。
+- QZ_ADMIN 为管理员口令，QZ_SECRET 是内部密钥；QZ_PIN 为访客口令，可留空，留空时访客无需口令即可加入（管理员仍需 QZ_ADMIN）。只给朋友访客口令。不要公开 .env 或完整的 docker compose config 输出。
 - 可选变量：`STUN`（默认 `local`，使用内置 STUN；可改为完整 `stun:host:port` 外部地址或留空关闭）、`STUN_PORT`（默认 3478，内置 STUN 的 UDP 端口）、`QUIETZONE_DISABLE_P2P=1`（禁用 P2P）、`QUIETZONE_TAG`（固定镜像 tag）、`RNNOISE_MODEL_URL` / `GTCRN_MODEL_URL` / `DPDFNET_MODEL_URL`（自定义模型 HTTPS 源）、`QUIETZONE_TRUSTED_PROXIES`（仅 `SELF_SIGNED=false`，默认 `127.0.0.1`，填同机可信反代 IP 或 CIDR）。
 
 ### 自动探测还是手动填写

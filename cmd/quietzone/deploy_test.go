@@ -38,6 +38,22 @@ func TestDeployCert(t *testing.T) {
 		t.Fatal("must preserve incomplete pair")
 	}
 }
+func TestDeployEmptyGuestPIN(t *testing.T) {
+	a := app{admin: "manager", pin: "", sessions: map[string]*session{}, maxUsers: 10}
+	for _, v := range []struct {
+		pin    string
+		status int
+	}{{"", 200}, {"wrong", 403}, {"manager", 200}} {
+		r := httptest.NewRequest("POST", "/api/join", strings.NewReader(`{"name":"member","password":"`+v.pin+`"}`))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.api(w, r)
+		if w.Code != v.status {
+			t.Fatalf("join %d", w.Code)
+		}
+	}
+}
+
 func TestDeployPIN(t *testing.T) {
 	a := app{admin: "manager", pin: "member", sessions: map[string]*session{}, maxUsers: 10}
 	for _, v := range []struct {

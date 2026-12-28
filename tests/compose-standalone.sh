@@ -18,6 +18,7 @@ render() {
  const stun=s.stun, stunCmd=[].concat(stun.command||[]).join(" ")
  assert.equal(stun.image,"coturn/coturn:4.19.2-alpine")
  assert.ok(stunCmd.includes("--stun-only") && stunCmd.includes("--listening-port="+(process.env.STUN_PORT||"3478")))
+ assert.equal(lab.PIN,process.env.QZ_PIN||"")
  assert.equal(lab.STUN,process.env.STUN===undefined?"local":process.env.STUN)
  assert.equal(lab.STUN_PORT,process.env.STUN_PORT||"3478")
  const proxy=process.env.SELF_SIGNED==="false"
@@ -55,4 +56,8 @@ export STUN=
 render
 unset STUN STUN_PORT
 if SELF_SIGNED=typo docker compose config --quiet 2>/dev/null; then exit 1; fi
+export QZ_PIN=
+render
+unset QZ_PIN
+render
 echo 'Standalone Compose checks passed'

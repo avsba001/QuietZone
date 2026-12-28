@@ -30,7 +30,7 @@ services:
       QZ_PUBLIC_IP: "${PUBLIC_IP:?Set PUBLIC_IP}"
       DOMAIN: "${DOMAIN:-}"
       ADMIN: "${QZ_ADMIN:?Set QZ_ADMIN}"
-      PIN: "${QZ_PIN:?Set QZ_PIN}"
+      PIN: "${QZ_PIN:-}"
       SECRET: "${QZ_SECRET:?Set QZ_SECRET}"
       STUN: "${STUN-local}"
       STUN_PORT: "${STUN_PORT:-3478}"
