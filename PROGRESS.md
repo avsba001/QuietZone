@@ -1,5 +1,12 @@
 # 验证进度 · 2026-12-28
 
+## 2026-12-28 · TS3 方案 B presence 垂直切片（feat/ts3-bridge，未并入 main）
+
+- 服务端新增 `cmd/quietzone/bridge.go`：`QUIETZONE_BRIDGE_TOKEN` 非空时启用 `POST /api/bridge/members`（Bearer），以完整名册替换受令牌管理的虚拟成员；校验 ID/昵称/频道/重复/session 冲突，15 秒租约，快照带 `bridge: true`，改动进入 revision/notify。实现提交 `fc516ea`（含 `bridge_test.go` 5 个测试）。
+- Node 桥接控制面 `bridge/ts3/src`：轮询 `/api/tree`，为配置频道内每名网页成员建立独立 TS3 client（`TS3_IDENTITY_FILE` 0600 持久化 identity），将 TS3 原生成员按 UID/DBID 生成 `ts3<32hex>` 稳定 ID 回写 QuietZone，并逐 tick 心跳；成员离开或 stop 时清理。含 Node 单元测试与 `presence.integration.test.mjs` 2 网页 + 2 TS3 集成测试。
+- GitHub Actions run [52317691152](https://github.com/avsba001/QuietZone/actions/runs/52317691152)（commit `c47aa94`）的 `checks`、`ts3-spike`、`ts3-presence` 三项全部成功。`ts3-presence` 在真实官方 TS3 3.13.9 与临时 QuietZone 服务上验证四个独立成员双向可见，并验证 TS3 C 断开、网页 B 离开、bridge stop 的清理。
+- 仍未实现 LiveKit/音频/逐人静音与音量/Compose profile；虚拟成员不占 `maxUsers`；identity 以当前网页 session member.id 为键，重登换 TS3 身份；presence 轮询 1 秒。下一步接 LiveKit 音频（见 [docs/ts3-bridge/README.md](docs/ts3-bridge/README.md)）。
+
 ## 2026-12-28 · TeamSpeak 3 方案 B 可行性调研（分支 feat/ts3-bridge，未并入 main）
 
 - 仅在 `feat/ts3-bridge` 分支推进，未改主线和生产部署。核查官方 TS3 Server 3.13.9：归档 SHA-256 与下载页一致；许可为非商业 Unlicensed 一个虚拟服务器最多 32 槽，官方 SDK 需单独付费授权，商业部署前需确认。
