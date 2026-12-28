@@ -1,5 +1,12 @@
 # 验证进度 · 2026-12-28
 
+## 2026-12-28 · 允许 QZ_PIN 为空
+
+- `compose.yaml` 将访客口令映射改为 `PIN: "${QZ_PIN:-}"`，未设置或留空时容器 `PIN` 为空；`QZ_ADMIN`、`QZ_SECRET` 仍必填。`README.md`、`DEPLOY.md`、`AI-DEPLOY.md`、`HANDOFF.md` 同步说明留空时访客无需口令、管理员仍需管理员口令。
+- `tests/compose-standalone.sh` 增加 `PIN` 渲染断言，并覆盖 `QZ_PIN=` 与未设置两种情况；`cmd/quietzone/deploy_test.go` 新增 `TestDeployEmptyGuestPIN`，验证空口令加入成功、错误口令 403、管理员口令仍可登录。
+- 本地 `go test -count=1 ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs` 通过；正式服务器 Docker Compose v5.8.1 渲染验证未设置/空值/非空三种 `QZ_PIN` 均正确。提交 `0c742dec5c47027486898231e8b02068b0b60ba2` 已推送。
+- 正式服务器同步：备份到 `backups/before-pin-empty.YomEud`（旧 compose、`.env`、`check.sh`），更新 `compose.yaml` 并将 `.env` 的 `QZ_PIN` 置空；仅重建 `lab`，`sfu`/`stun` 未重启。`check.sh` 通过，空口令加入返回 200、错误口令返回 403；外网 Playwright 双端回归聊天成功，语音两端 `connected`，3.5 秒入站 RTP 从 160→254、221→316（+94/+95）。
+
 ## 2026-12-28 · 正式服务器完整切换为单文件 Compose（d289740）
 
 - 正式服务器 `/opt/quietzone` 已由旧自定义 `compose.yaml` + `private/` 配置完整切换到 GitHub `main` 当前版本（`d289740`，PR #12）：根目录 `compose.yaml` + `.env` + `tls/` + `data/` + `runtime/`。保留 `PUBLIC_IP` 手动地址、原有网页/STUN 端口和媒体 TCP/UDP 端口、自签证书（指纹未变）、SQLite 频道数据、管理员口令和内部密钥；按 GitHub Compose 要求生成了非空访客 PIN，仅保存在服务器 `.env`。旧 `private/` 文件未删除但已不再被 Compose 引用。
