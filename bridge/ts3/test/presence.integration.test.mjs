@@ -48,7 +48,7 @@ test('2 web + 2 TS3 members reconcile across QuietZone and TeamSpeak 3', { skip:
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
     })
-    assert.equal(response.status, 200, await response.text())
+    if (response.status !== 200) throw new Error('join failed: ' + await response.text())
     const { token } = await response.json()
     tokens.push(token)
     return token
