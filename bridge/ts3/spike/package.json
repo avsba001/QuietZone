@@ -1,0 +1,11 @@
+{
+  "name": "quietzone-ts3-spike",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "spike": "node spike.mjs"
+  },
+  "dependencies": {
+    "@honeybbq/teamspeak": "1.0.0-beta.34"
+  }
+}

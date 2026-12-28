@@ -1,0 +1,32 @@
+name: TS3 bridge spike
+
+on:
+  push:
+    branches: [feat/ts3-bridge]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ts3-spike:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      ts3:
+        image: teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad
+        env:
+          TS3SERVER_LICENSE: accept
+        ports:
+          - 9987:9987/udp
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install spike client
+        run: npm ci --prefix bridge/ts3/spike --no-audit --no-fund
+      - name: Run four-identity voice relay spike
+        env:
+          TEAMSPEAK_ADDR: 127.0.0.1:9987
+        run: node bridge/ts3/spike/spike.mjs
