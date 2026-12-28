@@ -1,4 +1,12 @@
-# 验证进度 · 2026-12-23
+# 验证进度 · 2026-12-28
+
+## 2026-12-28 · 正式服务器完整切换为单文件 Compose（d289740）
+
+- 正式服务器 `/opt/quietzone` 已由旧自定义 `compose.yaml` + `private/` 配置完整切换到 GitHub `main` 当前版本（`d289740`，PR #12）：根目录 `compose.yaml` + `.env` + `tls/` + `data/` + `runtime/`。保留 `PUBLIC_IP` 手动地址、原有网页/STUN 端口和媒体 TCP/UDP 端口、自签证书（指纹未变）、SQLite 频道数据、管理员口令和内部密钥；按 GitHub Compose 要求生成了非空访客 PIN，仅保存在服务器 `.env`。旧 `private/` 文件未删除但已不再被 Compose 引用。
+- 正式服务器已配置 Docker Hub 镜像加速（沿用 `mirror.ccs.tencentyun.com`、`docker.1ms.run`）；`registry-mirrors` 不代理 GHCR，本次通过 `ghcr.nju.edu.cn/avsba001/quietzone:sha-d289740cbd7459eeed44db6cbe76b68a1e38e295` 拉取并核对摘要 `sha256:4a747682b074df03039ed94a108cf4668aff0be0e4388a9a89370e4f6e61981c`，再 `docker tag` 为 `ghcr.io/avsba001/quietzone:sha-d289740cbd7459eeed44db6cbe76b68a1e38e295`。
+- 部署前备份到 `backups/before-d289740.kHwkBG`（旧 compose、`private/`、`check.sh`、镜像清单、证书指纹、SQLite 备份；备份库与在线库频道数据一致）。GitHub Actions [51372470414](https://github.com/avsba001/QuietZone/actions/runs/51372470414) 的 `test`、`channels`、`publish` 全部成功。
+- 新部署 `check.sh` 通过：三个服务 `lab`/`sfu`/`stun` running，`/api/tree` 返回 4 个频道，HTTPS 页面/脚本/模型来源 200，证书 IP 匹配，回环 STUN Binding OK；LiveKit 1.14.1 使用固定公网节点地址、内部 HTTP 7880、ICE TCP/UDP 11267，外网 HTTPS 200、外部 STUN 响应正常。
+- Playwright 双端真实回归通过：填写访客 PIN 后两个浏览器加入同一频道，聊天成功；两端语音均为 `connected`，3.5 秒入站 RTP 从 162→256、221→309（+94/+88），UDP 路径。
 
 ## 2026-12-23 · 清理部署残留
 

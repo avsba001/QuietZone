@@ -47,6 +47,7 @@ Go 服务和 Vue 频道树是唯一应用入口。frontend/room.css 仍由 tree.
 - 部署服务为 lab、sfu、stun（host 网络）。tls/ 保存证书，data/ 保存 SQLite，runtime/ 共享 public-ip；.env 与运行时数据不提交。已有独立部署须自行确认数据库路径后停服备份导入，不要盲目替换。
 - cmd/quietzone/deploy.go 管理启动模式、证书、诊断和安全响应头。无 -container 的开发入口只监听本机。代理必须保留原 Host 并支持 WebSocket。/rtc 和 /api/direct 经过 Go 会话验证，不允许反代绕过 Go。
 - 主分支发布 latest、sha-完整提交号；dev 分支推送发布 dev；v 标签发布同名镜像。应用镜像与测试服实际版本分别确认。测试方法见 README，进度以 PROGRESS.md 顶部为准。
+- 正式服务器已使用根目录 `compose.yaml` + `.env` 单文件部署，保留原有固定地址、端口、证书与数据；`QZ_PIN` 必须为非空访客口令。受限网络下 Docker 的 `registry-mirrors` 只加速 Docker Hub，不代理 GHCR；可先从 `ghcr.nju.edu.cn` 拉取同名 tag，再 `docker tag` 为 `ghcr.io/...` 供 Compose 使用。
 
 ## 第二阶段 · 频道密码（2026-12-22 实现，2026-12-23 已发布）
 
