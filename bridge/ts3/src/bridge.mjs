@@ -67,8 +67,9 @@ export class PresenceBridge {
       }
       if (signal.aborted) break
       await new Promise(resolve => {
-        const timer = setTimeout(resolve, intervalMs)
-        signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+        const finish = () => { clearTimeout(timer); signal.removeEventListener('abort', finish); resolve() }
+        const timer = setTimeout(finish, intervalMs)
+        signal.addEventListener('abort', finish, { once: true })
       })
     }
   }
