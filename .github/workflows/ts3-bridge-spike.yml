@@ -93,4 +93,13 @@ jobs:
           TS3_ADDR: 127.0.0.1:9987
           QZ_URL: http://127.0.0.1:18445
           QZ_BRIDGE_TOKEN: ${{ env.QUIETZONE_BRIDGE_TOKEN }}
-        run: node --test bridge/ts3/test/presence.integration.test.mjs
+        run: |
+          log="$RUNNER_TEMP/presence-test.log"
+          set +e
+          node --test bridge/ts3/test/presence.integration.test.mjs > "$log" 2>&1
+          code=$?
+          cat "$log"
+          if [ $code -ne 0 ]; then
+            echo "::error title=TS3 presence integration::$(tail -c 3000 "$log" | tr '\n' ' ' | sed 's/%/%25/g')"
+          fi
+          exit $code
