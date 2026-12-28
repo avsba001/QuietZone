@@ -17,7 +17,7 @@ async function connectWithRetry(name) {
       lastError = error
       await client.disconnect().catch(() => {})
       if (attempt === 1 || attempt === 20) console.error(`${name}: connect attempt ${attempt} failed: ${error?.message || error}`)
-      await sleep(500)
+      await sleep(1500)
     }
   }
   throw lastError
@@ -35,7 +35,10 @@ async function waitFor(condition, timeoutMs = 5000) {
 const names = ['qz-web-a', 'qz-web-b', 'qz-ts3-c', 'qz-ts3-d']
 const clients = []
 try {
-  for (const name of names) clients.push(await connectWithRetry(name))
+  for (const name of names) {
+    clients.push(await connectWithRetry(name))
+    await sleep(800)
+  }
   const summary = clients.map((client, i) => ({
     name: names[i],
     clientID: client.clientID,

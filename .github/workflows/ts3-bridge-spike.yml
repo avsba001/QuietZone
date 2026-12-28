@@ -26,6 +26,8 @@ jobs:
           node-version: "22"
       - name: Install spike client
         run: npm ci --prefix bridge/ts3/spike --no-audit --no-fund
+      - name: Let the TeamSpeak service become ready
+        run: sleep 12
       - name: Run four-identity voice relay spike
         env:
           TEAMSPEAK_ADDR: 127.0.0.1:9987
