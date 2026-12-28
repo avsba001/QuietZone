@@ -42,14 +42,14 @@ try {
   const summary = clients.map((client, i) => ({
     name: names[i],
     clientID: client.clientID,
-    channelID: client.channelID,
+    channelID: String(client.channelID),
     session: client.session,
-    maxClients: client.view.server.maxClients,
+    maxClients: client.view.server.maxClients == null ? null : String(client.view.server.maxClients),
   }))
   console.log('connected:', JSON.stringify(summary))
   const uniqueIDs = new Set(summary.map(client => client.clientID))
   if (uniqueIDs.size !== clients.length) throw new Error('each client must have its own TeamSpeak client id')
-  if (summary.some(client => client.channelID === 0)) throw new Error('a client did not join a channel')
+  if (clients.some(client => client.channelID === 0n)) throw new Error('a client did not join a channel')
 
   const heard = new Map(names.map(name => [name, new Map(names.map(n => [n, 0]))]))
   const stops = clients.map((client, i) => client.on('voiceData', event => {
