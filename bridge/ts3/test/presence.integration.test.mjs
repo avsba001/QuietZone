@@ -42,7 +42,7 @@ test('2 web + 2 TS3 members reconcile across QuietZone and TeamSpeak 3', { skip:
   }, 1500)
   let bridge
 
-  async function join (name) {
+  async function joinQuietZone (name) {
     const response = await fetch(QZ_URL + '/api/join', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -71,8 +71,8 @@ test('2 web + 2 TS3 members reconcile across QuietZone and TeamSpeak 3', { skip:
   }
 
   try {
-    const tokenA = await join('Web A')
-    const tokenB = await join('Web B')
+    const tokenA = await joinQuietZone('Web A')
+    const tokenB = await joinQuietZone('Web B')
     assert.ok(tokenA && tokenB)
     const identityStore = new IdentityStore(join(directory, 'identities.json'))
     const gateway = new TeamspeakGateway({ address: TS3_ADDR, identityStore })
