@@ -65,6 +65,7 @@ test('2 web + 2 TS3 users get independent audio tracks and per-listener mute sta
   const pumps = []
   let bridge, audio, gateway, keepAlive
   let stop = false
+  let debugState = () => ({})
 
   const webHeard = new Map()
   const ts3Heard = new Map()
@@ -172,6 +173,13 @@ test('2 web + 2 TS3 users get independent audio tracks and per-listener mute sta
     assert.notEqual(virtualC, virtualD)
     const bridgeClientA = bridge.clients.get(webA.memberId).clientID
     const bridgeClientB = bridge.clients.get(webB.memberId).clientID
+    const brief = heard => Object.fromEntries([...heard].map(([key, value]) => [key, { frames: value.frames, avg: Math.round(value.energy / Math.max(1, value.frames)) }]))
+    debugState = () => ({
+      webA: brief(webA.heard), webB: brief(webB.heard),
+      ts3C: brief(ts3Heard.get(ts3C.clientID)), ts3D: brief(ts3Heard.get(ts3D.clientID)),
+      publishers: [...audio.publishers].map(([id, pub]) => ({ id, source: Boolean(pub.source), room: Boolean(pub.room), closed: pub.closed })),
+      bridgeClientA, bridgeClientB, virtualC, virtualD,
+    })
 
     let sample = 0
     function startWebPump (publisher, frequency) {
@@ -248,7 +256,9 @@ test('2 web + 2 TS3 users get independent audio tracks and per-listener mute sta
     bridge = undefined
     assert.equal((await qz.snapshot()).members.some(member => member.bridge), false)
   } catch (error) {
-    const detail = String(error?.stack || error).replace(/%/g, '%25').replace(/\r?\n/g, ' | ').slice(0, 3500)
+    let state = ''
+    try { state = ' | STATE ' + JSON.stringify(debugState()) } catch {}
+    const detail = (String(error?.stack || error).replace(/%/g, '%25').replace(/\r?\n/g, ' | ') + state).slice(0, 3500)
     console.log('::error title=TS3 2+2 audio integration::' + detail)
     throw error
   } finally {
