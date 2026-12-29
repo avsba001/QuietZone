@@ -59,7 +59,14 @@ function energy (pcm) {
 const children = []
 const pumps = []
 const nativeDecoders = new Map()
-let browser, ts3C, ts3D, identityFile, stop = false
+let browser, ts3C, ts3D, bridge, identityFile, stop = false
+function waitExit (child, timeoutMs = 5000) {
+  return new Promise(resolve => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve()
+    const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch {}; resolve() }, timeoutMs)
+    child.once('exit', () => { clearTimeout(timer); resolve() })
+  })
+}
 
 try {
   const livekitSecret = randomUUID()
@@ -88,13 +95,15 @@ try {
   await waitForHttp(QUIETZONE_URL + '/api/tree')
 
   identityFile = joinPath(tmpdir(), 'qz-ts3-ui-' + randomUUID() + '.json')
-  const bridge = spawn(process.execPath, ['bridge/ts3/src/main.mjs'], {
-    env: { ...process.env, QUIETZONE_URL, QUIETZONE_BRIDGE_TOKEN: bridgeToken, QUIETZONE_BRIDGE_CHANNEL: '1',
-      QUIETZONE_BRIDGE_INTERVAL_MS: '500', TS3_ADDR, TS3_IDENTITY_FILE: identityFile,
-      QUIETZONE_LIVEKIT_URL: LIVEKIT_URL, LIVEKIT_API_KEY: 'testkey', LIVEKIT_API_SECRET: livekitSecret },
-    stdio: 'inherit',
-  })
-  children.push(bridge)
+  const bridgeEnv = { ...process.env, QUIETZONE_URL, QUIETZONE_BRIDGE_TOKEN: bridgeToken, QUIETZONE_BRIDGE_CHANNEL: '1',
+    QUIETZONE_BRIDGE_INTERVAL_MS: '500', TS3_ADDR, TS3_IDENTITY_FILE: identityFile,
+    QUIETZONE_LIVEKIT_URL: LIVEKIT_URL, LIVEKIT_API_KEY: 'testkey', LIVEKIT_API_SECRET: livekitSecret }
+  function startBridge () {
+    const child = spawn(process.execPath, ['bridge/ts3/src/main.mjs'], { env: bridgeEnv, stdio: 'inherit' })
+    children.push(child)
+    return child
+  }
+  bridge = startBridge()
 
   browser = await chromium.launch({ args: [
     '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
@@ -105,16 +114,32 @@ try {
     page.setDefaultTimeout(8000)
     await page.addInitScript(() => {
       localStorage.setItem('quietzone.settings.v1', JSON.stringify({ direct: true, model: 'off' }))
+      window.connections = []
+      const NativeRTCPeerConnection = window.RTCPeerConnection
+      window.RTCPeerConnection = class extends NativeRTCPeerConnection {
+        constructor (...args) { super(...args); window.connections.push(this) }
+      }
     })
     await page.goto(QUIETZONE_URL)
     await page.getByLabel('昵称').fill(name)
     if (page === adminPage) await page.locator('input[type=password]').fill(adminSecret)
-    await page.getByRole('button', { name: '加入', exact: true }).click()
+    const [joinResponse] = await Promise.all([
+      page.waitForResponse(response => response.url().includes('/api/join') && response.request().method() === 'POST'),
+      page.getByRole('button', { name: '加入', exact: true }).click(),
+    ])
+    if (joinResponse.status() !== 200) throw new Error('join ' + name + ' failed with ' + joinResponse.status())
+    const { token } = await joinResponse.json()
+    await page.evaluate(token => {
+      window.__keepAlive = setInterval(() => fetch('/api/tree', { headers: { Authorization: 'Bearer ' + token } }).catch(() => {}), 5000)
+    }, token)
     await expect(page.locator('footer')).toContainText('已连接语音', { timeout: 15000 })
   }
 
   await adminPage.locator('.tree-member').filter({ hasText: 'Web B' }).first().click()
   await expect.poll(async () => await adminPage.locator('.member-details').innerText(), { timeout: 15000 }).toContain('P2P 直连')
+  for (const [page, label] of [[adminPage, 'Web A'], [guestPage, 'Web B']]) {
+    await until('P2P audio packets on ' + label, async () => (await p2pPackets(page)) > 0, 20000)
+  }
 
   await sleep(4000)
   async function connectNative (name) {
@@ -190,6 +215,20 @@ try {
         trackMuted: track?.muted ?? null }
     }, peerId)
   }
+  async function p2pPackets (page) {
+    return await page.evaluate(async () => {
+      const elements = [...document.querySelectorAll('audio[data-qz-voice="direct"]')]
+        .filter(a => !a.paused && !a.muted && a.volume > 0 && a.readyState >= 2)
+      if (elements.length !== 1) return -1
+      const track = elements[0].srcObject?.getAudioTracks?.()[0]
+      const receiver = window.connections.flatMap(c => c.getReceivers()).find(r => r.track === track)
+      if (!receiver || track.muted) return -1
+      for (const stat of (await receiver.getStats()).values()) {
+        if (stat.type === 'inbound-rtp' && stat.kind === 'audio') return stat.packetsReceived
+      }
+      return -1
+    })
+  }
   for (const page of [adminPage, guestPage]) {
     for (const peerId of [virtualC.id, virtualD.id]) {
       await until('browser audio element for ' + peerId, async () => {
@@ -237,6 +276,67 @@ try {
   if (!((await audioState(adminPage, virtualD.id))?.volume > 0.9)) throw new Error('Web A TS3 C volume affected TS3 D')
 
   console.log('TS3 browser UI acceptance passed', JSON.stringify({ webA: webA.id, webB: webB.id, virtualC: virtualC.id, virtualD: virtualD.id }))
+
+  // Fault isolation: crash the bridge abruptly and prove web P2P audio keeps flowing.
+  const p2pBeforeA = await p2pPackets(adminPage)
+  const p2pBeforeB = await p2pPackets(guestPage)
+  if (!(p2pBeforeA > 0 && p2pBeforeB > 0)) throw new Error('P2P audio not established before bridge crash')
+  bridge.kill('SIGKILL')
+  await waitExit(bridge)
+  await expect(adminPage.locator('footer')).toContainText('已连接语音', { timeout: 5000 })
+  await expect(guestPage.locator('footer')).toContainText('已连接语音', { timeout: 5000 })
+  await until('Web A/B P2P audio continues after bridge crash', async () => {
+    const a = await p2pPackets(adminPage)
+    const b = await p2pPackets(guestPage)
+    return a > p2pBeforeA + 5 && b > p2pBeforeB + 5
+  }, 15000)
+  await until('bridge virtual members vanish after abrupt stop without cleanup', async () => {
+    const current = await (await fetch(QUIETZONE_URL + '/api/tree')).json()
+    return current.members.length === 2 && current.members.every(item => !item.bridge)
+  }, 25000)
+  for (const page of [adminPage, guestPage]) {
+    for (const name of ['TS3 C', 'TS3 D']) {
+      await until(name + ' removed from UI after bridge crash', async () => (await page.locator('.tree-member').filter({ hasText: name }).count()) === 0, 8000)
+    }
+  }
+  const afterLeaseA = await p2pPackets(adminPage)
+  const afterLeaseB = await p2pPackets(guestPage)
+  await until('P2P audio still flows after bridge lease expiry', async () => {
+    return (await p2pPackets(adminPage)) > afterLeaseA + 5 && (await p2pPackets(guestPage)) > afterLeaseB + 5
+  }, 15000)
+  bridge = startBridge()
+  await until('bridge reconnects with stable virtual member IDs', async () => {
+    snapshot = await (await fetch(QUIETZONE_URL + '/api/tree')).json()
+    if (snapshot.members.length !== 4) return false
+    const c = snapshot.members.find(item => item.name === 'TS3 C')
+    const d = snapshot.members.find(item => item.name === 'TS3 D')
+    return Boolean(c?.bridge && d?.bridge && c.id === virtualC.id && d.id === virtualD.id)
+  }, 30000)
+  for (const page of [adminPage, guestPage]) {
+    for (const name of ['TS3 C', 'TS3 D']) {
+      await expect(page.locator('.tree-member').filter({ hasText: name }).first()).toBeVisible({ timeout: 10000 })
+    }
+    for (const peerId of [virtualC.id, virtualD.id]) {
+      await until('browser audio restored for ' + peerId, async () => {
+        const state = await audioState(page, peerId)
+        return Boolean(state && !state.paused && !state.muted && state.readyState >= 2 && state.volume > 0)
+      }, 30000)
+    }
+  }
+  await until('one bridged TS3 client per web member after restart', async () => {
+    const names = [...ts3C.view.clients.values()].map(entry => entry.nickname)
+    return names.filter(name => name === 'Web A').length === 1 && names.filter(name => name === 'Web B').length === 1
+  }, 25000)
+  const restartedWebA = entryByName('Web A')
+  const restartedWebB = entryByName('Web B')
+  if (!restartedWebA || !restartedWebB) throw new Error('restarted bridge TS3 identities missing')
+  await until('TS3 C/D receive browser audio after bridge restart', async () => {
+    return [heardC, heardD].every(heard => [restartedWebA.id, restartedWebB.id].every(sender => {
+      const item = heard.get(sender)
+      return item && item.frames >= 5 && item.energy > 100000
+    }))
+  }, 30000)
+  console.log('bridge crash isolation and recovery passed', JSON.stringify({ webA: webA.id, webB: webB.id, virtualC: virtualC.id, virtualD: virtualD.id }))
 } catch (error) {
   const detail = String(error?.stack || error).replace(/%/g, '%25').replace(/\r?\n/g, ' | ').slice(0, 3500)
   console.log('::error title=TS3 browser UI::' + detail)
