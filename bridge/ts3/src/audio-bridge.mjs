@@ -18,6 +18,7 @@ export class AudioBridge {
     this.listener = null
     this.ownClientIDs = new Set()
     this.webStreams = new Map()
+    this.pendingWebTracks = new Map()
     this.publishers = new Map()
     this.speakerQueues = new Map()
     this.stopped = false
@@ -45,9 +46,12 @@ export class AudioBridge {
     this.observer = room
     room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
       if (this.stopped || room !== this.observer || track.kind !== TrackKind.KIND_AUDIO) return
-      this.startWebTrack(track, participant.identity.split('-')[0])
+      const memberId = participant.identity.split('-')[0]
+      if (this.presence.clients.has(memberId)) this.startWebTrack(track, memberId)
+      else this.pendingWebTracks.set(track, memberId)
     })
     room.on(RoomEvent.TrackUnsubscribed, track => {
+      this.pendingWebTracks.delete(track)
       const state = this.webStreams.get(track)
       if (state) void this.stopWebTrack(state, true)
     })
@@ -58,7 +62,7 @@ export class AudioBridge {
   }
 
   startWebTrack (track, memberId) {
-    if (!this.presence.clients.has(memberId) || this.webStreams.has(track)) return
+    if (this.webStreams.has(track)) return
     const stream = new AudioStream(track, {
       sampleRate: OPUS_RATE,
       numChannels: OPUS_CHANNELS,
@@ -102,6 +106,11 @@ export class AudioBridge {
 
   async sync () {
     if (this.stopped || !this.observer) return
+    for (const [track, memberId] of [...this.pendingWebTracks]) {
+      if (!this.presence.clients.has(memberId)) continue
+      this.pendingWebTracks.delete(track)
+      this.startWebTrack(track, memberId)
+    }
     const handles = [...this.presence.clients.values()]
     this.ownClientIDs = new Set(handles.map(handle => handle.clientID))
     const leader = [...handles].sort((a, b) => String(a.memberId).localeCompare(String(b.memberId)))[0] || null
@@ -147,7 +156,10 @@ export class AudioBridge {
       while (queue.packets.length && !this.stopped) {
         const packet = queue.packets.shift()
         const publisher = await this.ensurePublisher(virtualId)
-        if (!publisher) continue
+        if (!publisher) {
+          queue.packets.length = 0
+          break
+        }
         const pcm = publisher.decoder.decodePacket(packet)
         await publisher.source.captureFrame(new AudioFrame(pcm, OPUS_RATE, OPUS_CHANNELS, pcm.length))
       }
@@ -216,6 +228,7 @@ export class AudioBridge {
     this.stopped = true
     this.listener?.off()
     this.listener = null
+    this.pendingWebTracks.clear()
     for (const state of [...this.webStreams.values()]) await this.stopWebTrack(state, true)
     for (const id of [...this.publishers.keys()]) await this.closePublisher(id)
     for (const queue of this.speakerQueues.values()) queue.packets.length = 0
