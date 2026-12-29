@@ -139,7 +139,7 @@ jobs:
         run: go build -o "$RUNNER_TEMP/quietzone" ./cmd/quietzone
       - name: Start LiveKit and QuietZone
         run: |
-          export LIVEKIT_CONFIG=$(node -e "console.log(JSON.stringify({port:19880,bind_addresses:['127.0.0.1'],rtc:{node_ip:'127.0.0.1',tcp_port:19881,udp_port:19882,enable_loopback_candidate:true},keys:{testkey:process.env.LIVEKIT_API_KEY},logging:{level:'error'}}))")
+          export LIVEKIT_CONFIG=$(node -e "console.log(JSON.stringify({port:19880,bind_addresses:['127.0.0.1'],rtc:{node_ip:'127.0.0.1',tcp_port:19881,udp_port:19882,enable_loopback_candidate:true},keys:{testkey:process.env.LIVEKIT_API_SECRET},logging:{level:'error'}}))")
           /tmp/livekit-server > "$RUNNER_TEMP/livekit.log" 2>&1 &
           "$RUNNER_TEMP/quietzone" -listen 127.0.0.1:18445 -db :memory: -max-users 10 > "$RUNNER_TEMP/quietzone.log" 2>&1 &
           for i in $(seq 1 80); do
