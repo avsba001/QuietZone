@@ -1,5 +1,12 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · TS3 真实 QuietZone 浏览器/P2P 验收（feat/ts3-bridge，未并入 main）
+
+- 新增 `bridge/ts3/test/ui.integration.mjs` 与分支 CI job `ts3-ui`：两个真实 QuietZone 页面（Web A 管理员、Web B 访客；fake media、direct:true、model off）经 LiveKit 连接，并由桥接接入真实 TS3 C/D；管理员页面显示“P2P 直连”，两页均显示四名成员及 TS3 C/D 播放音轨（playing/volume>0）；TS3 C/D 收到 Web A/B 两个桥接 TS3 身份的音频。
+- 浏览器逐人控制验证：A 本地静音 TS3 C 后仅 A 的 C 播放音量变 0，B 的 C 与 A 的 D 仍>0，TS3 C 仍持续收到网页音频；取消静音并把 A 的 C 成员音量设为 50% 后仅 A 的 C 音轨 volume≈0.5，B 的 C 与 A 的 D 仍≈1。
+- GitHub Actions run [52448577441](https://github.com/avsba001/QuietZone/actions/runs/52448577441)（commit `c2fef67`）的 6 个 job（包括新增 `ts3-ui`）全部成功。
+- 仍待完成：真正 TS3 客户端上的本地静音/逐人音量 UI 验收、真实麦克风/设备听感与延迟 CPU、停桥与桥接失败恢复、Compose profile/arm64 容器、跨重登稳定 identity、虚拟成员计入 maxUsers/TS3 槽位。浏览器测试验证的是 DOM 音频元素状态与音量，不是人工听感。
+
 ## 2026-12-29 · TS3 2+2 双向音频与逐监听者隔离（feat/ts3-bridge，未并入 main）
 
 - 新增 `audio-quad.integration.test.mjs`：2 网页 + 2 TS3 同时在线；TS3 C/D 分别收到 Web A/B 两个独立 TS3 身份的音频；C/D 的音频分别成为独立 LiveKit 参与者，A/B 各收到两个 TS3 音轨；另在 LiveKit 订阅层取消 Web A 对 TS3 C 的订阅，确认仅 A 停收 C、B 继续收且 A 仍收 D。
