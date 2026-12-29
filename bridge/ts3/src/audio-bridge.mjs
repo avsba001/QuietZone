@@ -187,13 +187,14 @@ export class AudioBridge {
   }
 
   async ensurePublisher (virtualId) {
-    const existing = this.publishers.get(virtualId)
-    if (existing) return await existing.ready
-    const virtual = this.presence.virtualMembers.find(member => member.id === virtualId)
-    if (!virtual) return null
-    const publisher = { virtualId, closed: false, decoder: new OpusCodec(), source: null, track: null, room: null }
-    publisher.ready = this.connectPublisher(publisher, virtual)
-    this.publishers.set(virtualId, publisher)
+    let publisher = this.publishers.get(virtualId)
+    if (!publisher) {
+      const virtual = this.presence.virtualMembers.find(member => member.id === virtualId)
+      if (!virtual) return null
+      publisher = { virtualId, closed: false, decoder: new OpusCodec(), source: null, track: null, room: null }
+      publisher.ready = this.connectPublisher(publisher, virtual)
+      this.publishers.set(virtualId, publisher)
+    }
     try {
       await publisher.ready
       return publisher
