@@ -21,8 +21,6 @@ export class AudioBridge {
     this.pendingWebTracks = new Map()
     this.publishers = new Map()
     this.speakerQueues = new Map()
-    this.stats = new Map()
-    this.lastError = null
     this.stopped = false
   }
 
@@ -140,9 +138,6 @@ export class AudioBridge {
     if (this.ownClientIDs.has(event.clientID)) return
     const virtualId = this.presence.nativeByClientID.get(event.clientID)
     if (!virtualId) return
-    let stat = this.stats.get(virtualId)
-    if (!stat) { stat = { receivedFrames: 0, decodedFrames: 0, decodedEnergy: 0, capturedFrames: 0 }; this.stats.set(virtualId, stat) }
-    stat.receivedFrames++
     let queue = this.speakerQueues.get(virtualId)
     if (!queue) {
       queue = { packets: [], pumping: false }
@@ -166,16 +161,10 @@ export class AudioBridge {
           break
         }
         const pcm = publisher.decoder.decodePacket(packet)
-        let stat = this.stats.get(virtualId)
-        if (!stat) { stat = { receivedFrames: 0, decodedFrames: 0, decodedEnergy: 0, capturedFrames: 0 }; this.stats.set(virtualId, stat) }
-        stat.decodedFrames++
-        for (let i = 0; i < pcm.length; i++) stat.decodedEnergy += pcm[i] * pcm[i]
         await publisher.source.captureFrame(new AudioFrame(pcm, OPUS_RATE, OPUS_CHANNELS, pcm.length))
-        stat.capturedFrames++
       }
     } catch (error) {
       queue.packets.length = 0
-      this.lastError = String(error?.stack || error).slice(0, 500)
       if (!this.stopped) this.log.error?.('TS3→LiveKit audio error:', error?.message || error)
     } finally {
       queue.pumping = false
@@ -199,7 +188,6 @@ export class AudioBridge {
       await publisher.ready
       return publisher
     } catch (error) {
-      this.lastError = String(error?.stack || error).slice(0, 500)
       if (this.publishers.get(virtualId) === publisher) this.publishers.delete(virtualId)
       publisher.decoder.close()
       if (!this.stopped) this.log.error?.('TS3 LiveKit publisher connect failed:', error?.message || error)
