@@ -111,7 +111,7 @@ jobs:
       QUIETZONE_BRIDGE_TOKEN: bridge-audio-${{ github.run_id }}
       QUIETZONE_ADMIN: admin-audio-${{ github.run_id }}
       LIVEKIT_API_KEY: testkey
-      LIVEKIT_API_SECRET: secret-${{ github.run_id }}
+      LIVEKIT_API_SECRET: livekit-ts3-ci-${{ github.run_id }}-0123456789abcdef0123456789abcdef
       QUIETZONE_LIVEKIT_URL: ws://127.0.0.1:19880
     services:
       ts3:
