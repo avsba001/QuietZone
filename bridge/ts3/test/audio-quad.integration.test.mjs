@@ -178,6 +178,7 @@ test('2 web + 2 TS3 users get independent audio tracks and per-listener mute sta
       webA: brief(webA.heard), webB: brief(webB.heard),
       ts3C: brief(ts3Heard.get(ts3C.clientID)), ts3D: brief(ts3Heard.get(ts3D.clientID)),
       publishers: [...audio.publishers].map(([id, pub]) => ({ id, source: Boolean(pub.source), room: Boolean(pub.room), closed: pub.closed })),
+      audioStats: [...audio.stats].map(([id, st]) => ({ id, frames: st.decodedFrames, avg: Math.round(st.decodedEnergy / Math.max(1, st.decodedFrames)), captured: st.capturedFrames })),
       bridgeClientA, bridgeClientB, virtualC, virtualD,
     })
 

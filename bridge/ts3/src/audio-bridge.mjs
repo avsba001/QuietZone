@@ -21,6 +21,7 @@ export class AudioBridge {
     this.pendingWebTracks = new Map()
     this.publishers = new Map()
     this.speakerQueues = new Map()
+    this.stats = new Map()
     this.stopped = false
   }
 
@@ -161,7 +162,12 @@ export class AudioBridge {
           break
         }
         const pcm = publisher.decoder.decodePacket(packet)
+        let stat = this.stats.get(virtualId)
+        if (!stat) { stat = { decodedFrames: 0, decodedEnergy: 0, capturedFrames: 0 }; this.stats.set(virtualId, stat) }
+        stat.decodedFrames++
+        for (let i = 0; i < pcm.length; i++) stat.decodedEnergy += pcm[i] * pcm[i]
         await publisher.source.captureFrame(new AudioFrame(pcm, OPUS_RATE, OPUS_CHANNELS, pcm.length))
+        stat.capturedFrames++
       }
     } catch (error) {
       queue.packets.length = 0
