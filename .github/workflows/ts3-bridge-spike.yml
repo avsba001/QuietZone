@@ -175,3 +175,54 @@ jobs:
             echo "::error title=TS3 audio integration::$(tail -c 3000 "$log" | tr '\n' ' ' | sed 's/%/%25/g')"
           fi
           exit $code
+
+  ts3-ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      ts3:
+        image: teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad
+        env:
+          TS3SERVER_LICENSE: accept
+        ports:
+          - 9987:9987/udp
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install browser test dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build browser assets
+        run: npm run build
+      - name: Install bridge module
+        run: npm ci --prefix bridge/ts3 --no-audit --no-fund
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium --only-shell
+      - name: Download LiveKit server
+        run: |
+          curl --retry 3 -fsSL https://github.com/livekit/livekit/releases/download/v1.9.9/livekit_1.9.9_linux_amd64.tar.gz -o /tmp/livekit.tgz
+          echo 'd83737022884aa4ec401377529c2a6a4a68ddc1ea29ed2b266172057c3081a88  /tmp/livekit.tgz' | sha256sum -c -
+          tar xzf /tmp/livekit.tgz -C /tmp livekit-server
+      - name: Build QuietZone browser test server
+        run: go build -o "$RUNNER_TEMP/quietzone-ui" ./cmd/quietzone
+      - name: Let the TeamSpeak service become ready
+        run: sleep 12
+      - name: Run QuietZone TS3 browser acceptance
+        env:
+          TS3_ADDR: 127.0.0.1:9987
+          QUIETZONE_BIN: ${{ runner.temp }}/quietzone-ui
+          LIVEKIT_BIN: /tmp/livekit-server
+        run: |
+          log="$RUNNER_TEMP/ts3-ui.log"
+          set +e
+          node bridge/ts3/test/ui.integration.mjs > "$log" 2>&1
+          code=$?
+          cat "$log"
+          if [ $code -ne 0 ]; then
+            echo "::error title=TS3 browser UI::$(tail -c 3000 "$log" | tr '\n' ' ' | sed 's/%/%25/g')"
+          fi
+          exit $code
