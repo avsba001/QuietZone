@@ -1,6 +1,6 @@
 # TeamSpeak 3 双向桥接（方案 B）· 分支调研与首阶段方案
 
-> **状态（2026-12-29）**：仅在 `feat/ts3-bridge` 分支推进，未并入 `main`；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence 垂直切片、1+1 与 2+2 双向音频自动化烟测，以及真实浏览器的逐人静音/音量与 P2P 验收。TS3 原生客户端本地音量、真实设备听感/延迟、停桥恢复与 Compose 启用尚未完成。
+> **状态（2026-12-29）**：仅在 `feat/ts3-bridge` 分支推进，未并入 `main`；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence 垂直切片、1+1 与 2+2 双向音频自动化烟测，以及真实浏览器的逐人静音/音量与 P2P 验收。Compose `ts3` 可选 profile、bridge Dockerfile 和 linux/amd64 镜像构建已加入；TS3 原生客户端本地音量、真实设备听感/延迟、停桥恢复与完整 Compose profile 联合运行尚未完成。
 
 ## 已确认的目标
 
@@ -69,7 +69,17 @@
 - 断言逐人控制：A 点击 TS3 C 的“本地静音”后仅 A 页面中 C 的音量变 0，B 的 C 音量>0，A 的 TS3 D 音量>0，且 TS3 C 继续收到网页音频（本地静音不切断远端发送）；取消静音后 A 把 C 的成员音量设为 50%，仅 A 的 C 音轨 volume ≈0.5，B 的 C 与 A 的 D 仍≈1。
 - GitHub Actions run [52448577441](https://github.com/avsba001/QuietZone/actions/runs/52448577441)（commit `c2fef67`）的 6 个 job（含 `ts3-ui`）全部成功。该测试验证浏览器播放元素与音量状态，不是人工耳机听感；TS3 原生客户端本地音量 UI、停桥恢复、真实设备延迟/CPU 仍未验收。
 
-## 首阶段架构（后续待做：TS3 原生端/真实设备/Compose）
+
+### Compose 可选 profile 与 linux/amd64 镜像（2026-12-29）
+
+- `compose.yaml` 默认 profile 仍是 `lab`、`sfu`、`stun` 三服务。新增 `profiles: [ts3]` 的 `ts3`（官方 `teamspeak:3.13.9` 固定 digest、主机网络、数据卷 `./ts3-data:/var/ts3server`）与 `ts3-bridge`（`ghcr.io/avsba001/quietzone-ts3-bridge:${QUIETZONE_TS3_TAG:-latest}`、`network_mode: host`、数据卷 `/data`、只读挂载 `./tls:/suite/tls`）。**只有 `docker compose --profile ts3 up -d` 才启动这两个服务。**
+- `lab` 新增 `QUIETZONE_BRIDGE_TOKEN: ${QZ_TS3_TOKEN:-}`；未设置时默认部署的 `/api/bridge/members` 仍关闭。bridge 环境变量：`QZ_TS3_TOKEN`、`QZ_TS3_QUIETZONE_URL`（未设则由 `WEB_PORT` 组成回环 HTTPS URL）、`QZ_TS3_CHANNEL`、`QZ_TS3_VOICE_PORT`、`QZ_TS3_INTERVAL_MS`、`QUIETZONE_TS3_TAG`。TS3 语音 UDP 端口可放行；raw ServerQuery 与文件传输监听地址绑 `127.0.0.1`；商业/非商业许可限制仍适用。
+- `bridge/ts3/Dockerfile` 基于 `node:22-bookworm-slim`，只拷贝生产依赖与 `src`；`docker-entrypoint.sh` 在 HTTPS 模式下等待并信任 `QUIETZONE_TLS_CA_FILE`（由 compose 指向 `./tls/cert.pem`），不关闭 TLS 验证。bridge 以容器 root 运行、无公开新端口（host network 的 TS3 语音/桥接内部访问除外），/data 持久化 identity。
+- `tests/compose-standalone.sh` 默认/可选 profile 配置断言覆盖镜像、主机网络、卷、环境变量、TLS CA 路径和令牌；`tests/check.sh` 原本就会调用它。分支 CI 的 `ts3-compose` job 执行该脚本，并通过 `docker buildx build --platform linux/amd64` 构建 bridge 镜像，在容器内确认 OS/架构为 linux/amd64 且 `@livekit/rtc-node`、`@honeybbq/teamspeak/client`、`opusscript` 可导入。
+- `.github/workflows/container.yml` 的 publish job 已追加 `quietzone-ts3-bridge` 的 linux/amd64 构建与 GHCR 推送步骤（main→latest、dev→dev、tag→同名及 sha）。该 workflow 不会由分支 push 触发，因此**发布步骤尚未实跑**；需合并后验证。
+- 本轮 GitHub Actions run [52450935218](https://github.com/avsba001/QuietZone/actions/runs/52450935218)（commit `eef7277`）含 `ts3-compose` 在内的 7 个 job 全部成功。**尚未**在本机/CI 执行完整 `docker compose --profile ts3 up -d` 三服务+bridge 联跑（目前验证的是 Compose 渲染配置、linux/amd64 镜像构建与容器内依赖导入，另有独立组件烟测）。
+
+## 首阶段架构（后续待做：真实设备/完整 Compose 联调/发布）
 
 ```
 网页 A/B ──LiveKit 房间── QuietZone Go 服务（成员/静音/权限/状态）
@@ -94,8 +104,8 @@
 
 ## 下一步（按依赖顺序）
 
-1. **TS3 原生端与真实设备（下一步）**：在真正 TS3 客户端上确认 C/D 的本地静音/逐人音量独立生效；用真实麦克风和两台设备验证 Web↔TS3 与 P2P 下的听感、延迟和音质；验证停桥/桥接失败后网页 SFU/P2P 通话保持与恢复。
-2. **真实设备、延迟与资源**：用两台设备与真实 Audio 输入验证 20ms 帧、Opus 32kbps、延迟、CPU/内存与 `AudioSource` 队列；验证 `@livekit/rtc-node` 在 amd64/arm64 容器构建、原生绑定；决定是否换 Go 端实现。
+1. **完整 Compose profile 联合运行（下一步）**：在 Linux Docker 主机上执行 `docker compose --profile ts3 up -d`，验证默认三服务在默认 profile 下不变、新增 TS3/bridge 启动、TLS CA 等待、网络/数据卷与重启策略，以及停桥后网页 SFU/P2P 保持。
+2. **TS3 原生端与真实设备**：在真正 TS3 客户端上确认 C/D 的本地静音/逐人音量独立生效；用真实麦克风和两台设备验证 Web↔TS3 与 P2P 下的听感、延迟、音质及资源占用。
 3. **稳定身份与状态**：当前 identity 是当前网页会话 `member.id`，重登会换 TS3 身份；需要可信 bridge 专用状态或稳定客户标识，再持久化 identity、偏好、断线重连和清理策略。
-4. **生命周期与权限**：验证 bridge 停止/重启、会话过期、强制闭麦、成员移动、心跳/租约竞争、publisher 重连和队列上限；配置 TS3 槽位/`maxUsers` 与权限检查，再写 Compose 可选 profile。
+4. **生命周期与权限**：验证 bridge 停止/重启、会话过期、强制闭麦、成员移动、心跳/租约竞争、publisher 重连和队列上限；配置 TS3 槽位/`maxUsers` 与权限检查；合并前验证 `container.yml` 的镜像发布与拉取。
 5. **扩展门禁**：商业授权确认、上游 beta 版本固定与升级策略、桥接失败隔离测试、槽位上限；满足后才讨论合并主线。

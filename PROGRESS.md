@@ -1,5 +1,13 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · TS3 Compose 可选 profile 与 linux/amd64 bridge 镜像（feat/ts3-bridge，未并入 main）
+
+- `compose.yaml` 默认 profile 保持 lab/sfu/stun；新增 `profiles: [ts3]` 的 `ts3`（官方 TS3 3.13.9 固定 digest、host network、./ts3-data）和 `ts3-bridge`（ghcr bridge 镜像、host network、./ts3-bridge-data、只读 ./tls）。lab 通过 `QUIETZONE_BRIDGE_TOKEN: ${QZ_TS3_TOKEN:-}` 保持默认关闭；bridge 使用 `https://127.0.0.1:${WEB_PORT}`（可被 QZ_TS3_QUIETZONE_URL 覆盖），TLS CA 由入口脚本等待并信任 ./tls/cert.pem；TS3 raw query/文件传输绑定 127.0.0.1，语音 UDP 可配置 QZ_TS3_VOICE_PORT。
+- 新增 `bridge/ts3/Dockerfile`（node:22-bookworm-slim、生产依赖、entrypoint）与 `.dockerignore`；新增/更新 README、DEPLOY、AI-DEPLOY 可选 profile 文档和 `.gitignore` 数据目录。`tests/compose-standalone.sh` 增加默认/ts3 profile 断言（镜像、网络、卷、变量、CA、令牌）。
+- `.github/workflows/ts3-bridge-spike.yml` 新增 `ts3-compose` job；`.github/workflows/container.yml` publish job 追加 `quietzone-ts3-bridge` linux/amd64 构建与 GHCR 推送步骤（main/dev/tag 标签策略与 QuietZone 一致）。
+- GitHub Actions run [52450935218](https://github.com/avsba001/QuietZone/actions/runs/52450935218)（commit `eef7277`）的 7 个 job 全部成功：`ts3-compose` 执行 Compose 配置断言、linux/amd64 镜像构建、容器内 LiveKit/TS3/Opus 原生依赖导入烟测。
+- 尚未完成：完整 `docker compose --profile ts3 up -d` 三服务+bridge 的实际联合运行、`container.yml` publish 路径实跑（分支 push 不触发）、真实设备/TS3 原生 UI、停桥恢复与发布验收。
+
 ## 2026-12-29 · TS3 真实 QuietZone 浏览器/P2P 验收（feat/ts3-bridge，未并入 main）
 
 - 新增 `bridge/ts3/test/ui.integration.mjs` 与分支 CI job `ts3-ui`：两个真实 QuietZone 页面（Web A 管理员、Web B 访客；fake media、direct:true、model off）经 LiveKit 连接，并由桥接接入真实 TS3 C/D；管理员页面显示“P2P 直连”，两页均显示四名成员及 TS3 C/D 播放音轨（playing/volume>0）；TS3 C/D 收到 Web A/B 两个桥接 TS3 身份的音频。
