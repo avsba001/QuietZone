@@ -5,6 +5,8 @@ import { TeamspeakGateway } from './ts3-gateway.mjs'
 import { pathToFileURL } from 'node:url'
 import { AudioBridge } from './audio-bridge.mjs'
 import { dispose } from '@livekit/rtc-node'
+import { TeamspeakQuery } from './ts3-query.mjs'
+import { ChannelSync } from './channel-sync.mjs'
 
 function required (env, name) {
   const value = env[name]?.trim()
@@ -17,6 +19,8 @@ export function configFromEnv (env = process.env) {
   if (!Number.isSafeInteger(channelId) || channelId < 1) throw new Error('QUIETZONE_BRIDGE_CHANNEL must be a positive integer')
   const intervalMs = Number(env.QUIETZONE_BRIDGE_INTERVAL_MS || 1000)
   if (!Number.isFinite(intervalMs) || intervalMs < 100) throw new Error('QUIETZONE_BRIDGE_INTERVAL_MS is invalid')
+  const ts3QueryPort = Number(env.TS3_QUERY_PORT || 10011)
+  if (!Number.isSafeInteger(ts3QueryPort) || ts3QueryPort < 1 || ts3QueryPort > 65535) throw new Error('TS3_QUERY_PORT is invalid')
   const livekitUrl = env.QUIETZONE_LIVEKIT_URL?.trim() || ''
   const livekitApiKey = env.LIVEKIT_API_KEY?.trim() || ''
   const livekitApiSecret = env.LIVEKIT_API_SECRET?.trim() || ''
@@ -32,6 +36,13 @@ export function configFromEnv (env = process.env) {
     ts3ServerPassword: env.TS3_SERVER_PASSWORD || '',
     ts3DefaultChannel: env.TS3_DEFAULT_CHANNEL || '',
     identityFile: env.TS3_IDENTITY_FILE || 'data/ts3-identities.json',
+    channelMapFile: env.TS3_CHANNEL_MAP_FILE || 'data/ts3-channels.json',
+    ts3Query: {
+      host: env.TS3_QUERY_HOST || '127.0.0.1',
+      port: ts3QueryPort,
+      username: env.TS3_QUERY_USER || 'serveradmin',
+      password: required(env, 'TS3_QUERY_PASSWORD'),
+    },
     livekit: livekitUrl ? { url: livekitUrl, apiKey: livekitApiKey, apiSecret: livekitApiSecret } : null,
   }
 }
@@ -45,7 +56,9 @@ async function main () {
     serverPassword: config.ts3ServerPassword,
     defaultChannel: config.ts3DefaultChannel,
   })
-  const bridge = new PresenceBridge({ quietzone, gateway, channelId: config.channelId })
+  const query = new TeamspeakQuery(config.ts3Query)
+  const channelSync = new ChannelSync({ query, mapFile: config.channelMapFile })
+  const bridge = new PresenceBridge({ quietzone, gateway, channelId: config.channelId, channelSync })
   const audio = config.livekit
     ? new AudioBridge({
         presence: bridge,
@@ -58,7 +71,7 @@ async function main () {
   const stop = () => controller.abort()
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
-  console.log('TS3 bridge started for channel', config.channelId, audio ? '(presence + audio)' : '(presence only)')
+  console.log('TS3 bridge started (multi-channel mirror)', audio ? '(presence + audio)' : '(presence only)')
   try {
     if (audio) {
       await audio.start()
@@ -68,6 +81,7 @@ async function main () {
   } finally {
     await audio?.stop().catch(error => console.error('TS3 audio cleanup failed:', error?.message || error))
     await bridge.stop().catch(error => console.error('TS3 bridge cleanup failed:', error?.message || error))
+    await query.close().catch(() => {})
     if (audio) await dispose().catch(() => {})
   }
 }

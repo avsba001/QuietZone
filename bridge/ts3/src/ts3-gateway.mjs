@@ -29,6 +29,7 @@ export class TeamspeakGateway {
       name,
       client,
       get clientID () { return client.clientID },
+      get uid () { return client.uid },
     }
     return handle
   }

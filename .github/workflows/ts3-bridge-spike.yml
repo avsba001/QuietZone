@@ -184,8 +184,10 @@ jobs:
         image: teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad
         env:
           TS3SERVER_LICENSE: accept
+          TS3SERVER_SERVERADMIN_PASSWORD: ts3-query-${{ github.run_id }}
         ports:
           - 9987:9987/udp
+          - 10011:10011
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -214,6 +216,10 @@ jobs:
       - name: Run QuietZone TS3 browser acceptance
         env:
           TS3_ADDR: 127.0.0.1:9987
+          TS3_QUERY_HOST: 127.0.0.1
+          TS3_QUERY_PORT: "10011"
+          TS3_QUERY_USER: serveradmin
+          TS3_QUERY_PASSWORD: ts3-query-${{ github.run_id }}
           QUIETZONE_BIN: ${{ runner.temp }}/quietzone-ui
           LIVEKIT_BIN: /tmp/livekit-server
         run: |
@@ -244,3 +250,66 @@ jobs:
         run: |
           test "$(docker image inspect ghcr.io/avsba001/quietzone-ts3-bridge:ci --format '{{.Os}}/{{.Architecture}}')" = "linux/amd64"
           docker run --rm ghcr.io/avsba001/quietzone-ts3-bridge:ci node -e "Promise.all([import('@livekit/rtc-node'), import('@honeybbq/teamspeak/client'), import('opusscript')]).then(() => console.log('bridge image imports ok'))"
+
+  ts3-channels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      QZ_URL: http://127.0.0.1:19446
+      QZ_BRIDGE_TOKEN: channels-${{ github.run_id }}
+      QZ_ADMIN: admin-channels-${{ github.run_id }}
+      TS3_QUERY_PASSWORD: ts3-query-${{ github.run_id }}
+    services:
+      ts3:
+        image: teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad
+        env:
+          TS3SERVER_LICENSE: accept
+          TS3SERVER_SERVERADMIN_PASSWORD: ts3-query-${{ github.run_id }}
+          TS3SERVER_QUERY_PROTOCOLS: raw
+          TS3SERVER_QUERY_IP: 0.0.0.0
+          TS3SERVER_QUERY_PORT: "10011"
+        ports:
+          - 9987:9987/udp
+          - 10011:10011
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install bridge module
+        run: npm ci --prefix bridge/ts3 --no-audit --no-fund
+      - name: Build QuietZone test server
+        run: go build -o "$RUNNER_TEMP/quietzone-channels" ./cmd/quietzone
+      - name: Start QuietZone test server
+        env:
+          QUIETZONE_ADMIN: ${{ env.QZ_ADMIN }}
+          QUIETZONE_BRIDGE_TOKEN: ${{ env.QZ_BRIDGE_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/quietzone-channels" -listen 127.0.0.1:19446 -db :memory: -max-users 10 > "$RUNNER_TEMP/quietzone-channels.log" 2>&1 &
+          for i in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:19446/api/tree >/dev/null; then exit 0; fi
+            sleep 0.2
+          done
+          cat "$RUNNER_TEMP/quietzone-channels.log"
+          exit 1
+      - name: Let the TeamSpeak service become ready
+        run: sleep 12
+      - name: Run channel tree and member sync integration
+        env:
+          TS3_ADDR: 127.0.0.1:9987
+          TS3_QUERY_HOST: 127.0.0.1
+          TS3_QUERY_PORT: "10011"
+          TS3_QUERY_USER: serveradmin
+        run: |
+          log="$RUNNER_TEMP/channels-test.log"
+          set +e
+          node --test bridge/ts3/test/channels.integration.test.mjs > "$log" 2>&1
+          code=$?
+          cat "$log"
+          if [ $code -ne 0 ]; then
+            echo "::error title=TS3 channel integration::$(tail -c 3000 "$log" | tr '\n' ' ' | sed 's/%/%25/g')"
+          fi
+          exit $code

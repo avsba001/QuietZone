@@ -59,7 +59,7 @@ function energy (pcm) {
 const children = []
 const pumps = []
 const nativeDecoders = new Map()
-let browser, ts3C, ts3D, bridge, identityFile, stop = false
+let browser, ts3C, ts3D, bridge, identityFile, channelMapFile, stop = false
 function waitExit (child, timeoutMs = 5000) {
   return new Promise(resolve => {
     if (child.exitCode !== null || child.signalCode !== null) return resolve()
@@ -95,7 +95,9 @@ try {
   await waitForHttp(QUIETZONE_URL + '/api/tree')
 
   identityFile = joinPath(tmpdir(), 'qz-ts3-ui-' + randomUUID() + '.json')
+  channelMapFile = joinPath(tmpdir(), 'qz-ts3-ui-channels-' + randomUUID() + '.json')
   const bridgeEnv = { ...process.env, QUIETZONE_URL, QUIETZONE_BRIDGE_TOKEN: bridgeToken, QUIETZONE_BRIDGE_CHANNEL: '1',
+    TS3_CHANNEL_MAP_FILE: channelMapFile,
     QUIETZONE_BRIDGE_INTERVAL_MS: '500', TS3_ADDR, TS3_IDENTITY_FILE: identityFile,
     QUIETZONE_LIVEKIT_URL: LIVEKIT_URL, LIVEKIT_API_KEY: 'testkey', LIVEKIT_API_SECRET: livekitSecret }
   function startBridge () {
@@ -350,4 +352,5 @@ try {
   for (const child of children.reverse()) { try { child.kill('SIGTERM') } catch {} }
   await sleep(300)
   if (identityFile) rmSync(identityFile, { force: true })
+  if (channelMapFile) rmSync(channelMapFile, { force: true })
 }

@@ -13,26 +13,32 @@ export class AudioBridge {
     this.apiKey = apiKey
     this.apiSecret = apiSecret
     this.log = log
-    this.observer = null
-    this.observerIdentity = 'bridge-' + randomUUID().slice(0, 12)
-    this.listener = null
+    this.started = false
+    this.stopped = false
+    this.observers = new Map()
+    this.listeners = new Map()
     this.ownClientIDs = new Set()
     this.webStreams = new Map()
     this.pendingWebTracks = new Map()
     this.publishers = new Map()
     this.speakerQueues = new Map()
-    this.stopped = false
+    this.virtualByID = new Map()
   }
 
-  get roomName () {
-    return 'quietzone-' + this.presence.channelId
+  activeChannels () {
+    const channels = this.presence.activeChannels?.length ? this.presence.activeChannels : [this.presence.channelId]
+    return [...new Set(channels)].sort((a, b) => a - b)
   }
 
-  token (identity, name, canPublish, canSubscribe) {
+  roomName (qzChannel) {
+    return 'quietzone-' + qzChannel
+  }
+
+  token (identity, name, canPublish, canSubscribe, qzChannel) {
     return signLiveKitToken({
       apiKey: this.apiKey,
       apiSecret: this.apiSecret,
-      room: this.roomName,
+      room: this.roomName(qzChannel),
       identity,
       name,
       canPublish,
@@ -41,34 +47,62 @@ export class AudioBridge {
   }
 
   async start () {
-    if (this.observer) return
+    if (this.started) return
+    this.started = true
+    await this.syncObservers()
+  }
+
+  async connectObserver (qzChannel) {
     const room = new Room()
-    this.observer = room
+    const observer = { qzChannel, room, identity: 'bridge-' + qzChannel + '-' + randomUUID().slice(0, 8) }
+    this.observers.set(qzChannel, observer)
     room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
-      if (this.stopped || room !== this.observer || track.kind !== TrackKind.KIND_AUDIO) return
-      const memberId = participant.identity.split('-')[0]
-      if (this.presence.clients.has(memberId)) this.startWebTrack(track, memberId)
-      else this.pendingWebTracks.set(track, memberId)
+      if (this.stopped || this.observers.get(qzChannel) !== observer || track.kind !== TrackKind.KIND_AUDIO) return
+      this.startWebTrack(track, participant.identity.split('-')[0], qzChannel)
     })
     room.on(RoomEvent.TrackUnsubscribed, track => {
       this.pendingWebTracks.delete(track)
       const state = this.webStreams.get(track)
       if (state) void this.stopWebTrack(state, true)
     })
-    await room.connect(this.livekitUrl, this.token(this.observerIdentity, 'QuietZone TS3 Bridge', false, true), {
-      autoSubscribe: true,
-      dynacast: false,
-    })
+    try {
+      await room.connect(this.livekitUrl, this.token(observer.identity, 'QuietZone TS3 Bridge', false, true, qzChannel), {
+        autoSubscribe: true,
+        dynacast: false,
+      })
+    } catch (error) {
+      if (this.observers.get(qzChannel) === observer) this.observers.delete(qzChannel)
+      await room.disconnect().catch(() => {})
+      throw error
+    }
   }
 
-  startWebTrack (track, memberId) {
-    if (this.webStreams.has(track)) return
+  async syncObservers () {
+    if (this.stopped || !this.started) return
+    const active = new Set(this.activeChannels())
+    for (const qzChannel of active) {
+      if (!this.observers.has(qzChannel)) await this.connectObserver(qzChannel)
+    }
+    for (const [qzChannel, observer] of [...this.observers]) {
+      if (active.has(qzChannel)) continue
+      this.observers.delete(qzChannel)
+      await observer.room.disconnect().catch(() => {})
+    }
+  }
+
+  startWebTrack (track, memberId, qzChannel) {
+    if (this.stopped || this.webStreams.has(track)) return
+    const handle = this.presence.clients.get(memberId)
+    if (!handle || handle.channel !== qzChannel || !this.activeChannels().includes(qzChannel)) {
+      this.pendingWebTracks.set(track, { memberId, qzChannel })
+      return
+    }
     const stream = new AudioStream(track, {
       sampleRate: OPUS_RATE,
       numChannels: OPUS_CHANNELS,
       frameSizeMs: OPUS_FRAME_MS,
     })
-    const state = { track, memberId, reader: stream.getReader(), codec: new OpusCodec(), closed: false, task: null }
+    const state = { track, memberId, qzChannel, reader: stream.getReader(), codec: new OpusCodec(), closed: false, task: null }
     this.webStreams.set(track, state)
     state.task = this.pumpWebTrack(state)
   }
@@ -79,7 +113,7 @@ export class AudioBridge {
         const { value: frame, done } = await state.reader.read()
         if (done || state.closed) break
         const handle = this.presence.clients.get(state.memberId)
-        if (!handle) continue
+        if (!handle || handle.channel !== state.qzChannel) continue
         const packet = state.codec.encodeFrame(frame.data)
         handle.client.sendVoice(packet, Codec.OpusVoice)
       }
@@ -89,7 +123,10 @@ export class AudioBridge {
       if (this.webStreams.get(state.track) === state) this.webStreams.delete(state.track)
       state.codec.close()
       if (!state.closed) {
-        try { this.presence.clients.get(state.memberId)?.client.sendVoice(silence(), Codec.OpusVoice) } catch {}
+        try {
+          const handle = this.presence.clients.get(state.memberId)
+          if (handle && handle.channel === state.qzChannel) handle.client.sendVoice(silence(), Codec.OpusVoice)
+        } catch {}
       }
     }
   }
@@ -100,47 +137,80 @@ export class AudioBridge {
     await state.reader.cancel().catch(() => {})
     await state.task?.catch(() => {})
     if (sendEnd) {
-      try { this.presence.clients.get(state.memberId)?.client.sendVoice(silence(), Codec.OpusVoice) } catch {}
+      try {
+        const handle = this.presence.clients.get(state.memberId)
+        if (handle && handle.channel === state.qzChannel) handle.client.sendVoice(silence(), Codec.OpusVoice)
+      } catch {}
     }
   }
 
   async sync () {
-    if (this.stopped || !this.observer) return
-    for (const [track, memberId] of [...this.pendingWebTracks]) {
-      if (!this.presence.clients.has(memberId)) continue
+    if (this.stopped || !this.started) return
+    await this.syncObservers()
+    const active = new Set(this.activeChannels())
+    for (const [track, pending] of [...this.pendingWebTracks]) {
+      if (!active.has(pending.qzChannel)) {
+        this.pendingWebTracks.delete(track)
+        continue
+      }
+      const handle = this.presence.clients.get(pending.memberId)
+      if (!handle || handle.channel !== pending.qzChannel) continue
       this.pendingWebTracks.delete(track)
-      this.startWebTrack(track, memberId)
+      this.startWebTrack(track, pending.memberId, pending.qzChannel)
     }
+    for (const state of [...this.webStreams.values()]) {
+      const handle = this.presence.clients.get(state.memberId)
+      if (!active.has(state.qzChannel) || !handle || handle.channel !== state.qzChannel) void this.stopWebTrack(state, true)
+    }
+
     const handles = [...this.presence.clients.values()]
     this.ownClientIDs = new Set(handles.map(handle => handle.clientID))
-    const leader = [...handles].sort((a, b) => String(a.memberId).localeCompare(String(b.memberId)))[0] || null
-    if (this.listener?.handle !== leader) {
-      this.listener?.off()
-      this.listener = null
-      if (leader) {
-        const off = leader.client.on('voiceData', event => this.onTs3Voice(event))
-        this.listener = { handle: leader, off }
+    const desiredLeaders = new Map()
+    for (const handle of handles) {
+      if (!active.has(handle.channel)) continue
+      const current = desiredLeaders.get(handle.channel)
+      if (!current || String(handle.memberId).localeCompare(String(current.memberId)) < 0) desiredLeaders.set(handle.channel, handle)
+    }
+    for (const [qzChannel, listener] of [...this.listeners]) {
+      if (desiredLeaders.get(qzChannel) !== listener.handle) {
+        listener.off()
+        this.listeners.delete(qzChannel)
       }
     }
-    const wanted = new Set(this.presence.virtualMembers.map(member => member.id))
-    for (const id of [...this.publishers.keys()]) {
-      if (!wanted.has(id)) await this.closePublisher(id)
+    for (const [qzChannel, handle] of desiredLeaders) {
+      if (this.listeners.has(qzChannel)) continue
+      const off = handle.client.on('voiceData', event => this.onTs3Voice(event, qzChannel))
+      this.listeners.set(qzChannel, { handle, off })
+    }
+
+    this.virtualByID = new Map(this.presence.virtualMembers.map(member => [member.id, member]))
+    const wanted = new Set(this.virtualByID.keys())
+    for (const [id, publisher] of [...this.publishers]) {
+      const virtual = this.virtualByID.get(id)
+      if (!wanted.has(id) || !virtual || publisher.channel !== virtual.channel) await this.closePublisher(id)
     }
     for (const id of [...this.speakerQueues.keys()]) {
-      if (!wanted.has(id)) this.speakerQueues.delete(id)
+      const virtual = this.virtualByID.get(id)
+      if (!wanted.has(id) || !virtual || this.speakerQueues.get(id).channel !== virtual.channel) this.speakerQueues.delete(id)
     }
   }
 
-  onTs3Voice (event) {
+  onTs3Voice (event, qzChannel) {
     if (this.stopped || event.whisper) return
     if (event.codec !== Codec.OpusVoice && event.codec !== Codec.OpusMusic) return
     if (!event.data?.length) return
     if (this.ownClientIDs.has(event.clientID)) return
     const virtualId = this.presence.nativeByClientID.get(event.clientID)
     if (!virtualId) return
+    const virtual = this.virtualByID.get(virtualId)
+    if (!virtual || virtual.channel !== qzChannel) return
     let queue = this.speakerQueues.get(virtualId)
+    if (queue && queue.channel !== qzChannel) {
+      queue.packets.length = 0
+      queue.channel = qzChannel
+    }
     if (!queue) {
-      queue = { packets: [], pumping: false }
+      queue = { packets: [], pumping: false, channel: qzChannel }
       this.speakerQueues.set(virtualId, queue)
     }
     if (queue.packets.length >= 50) return
@@ -156,7 +226,7 @@ export class AudioBridge {
       while (queue.packets.length && !this.stopped) {
         const packet = queue.packets.shift()
         const publisher = await this.ensurePublisher(virtualId)
-        if (!publisher) {
+        if (!publisher || publisher.channel !== queue.channel) {
           queue.packets.length = 0
           break
         }
@@ -177,10 +247,14 @@ export class AudioBridge {
 
   async ensurePublisher (virtualId) {
     let publisher = this.publishers.get(virtualId)
+    const virtual = this.virtualByID.get(virtualId) || this.presence.virtualMembers.find(member => member.id === virtualId)
+    if (!virtual) return null
+    if (publisher && publisher.channel !== virtual.channel) {
+      await this.closePublisher(virtualId)
+      publisher = undefined
+    }
     if (!publisher) {
-      const virtual = this.presence.virtualMembers.find(member => member.id === virtualId)
-      if (!virtual) return null
-      publisher = { virtualId, closed: false, decoder: new OpusCodec(), source: null, track: null, room: null }
+      publisher = { virtualId, channel: virtual.channel, closed: false, decoder: new OpusCodec(), source: null, track: null, room: null }
       publisher.ready = this.connectPublisher(publisher, virtual)
       this.publishers.set(virtualId, publisher)
     }
@@ -198,7 +272,7 @@ export class AudioBridge {
   async connectPublisher (publisher, virtual) {
     const room = new Room()
     publisher.room = room
-    await room.connect(this.livekitUrl, this.token(virtual.id + '-0', virtual.name, true, false), {
+    await room.connect(this.livekitUrl, this.token(virtual.id + '-0', virtual.name, true, false, virtual.channel), {
       autoSubscribe: false,
       dynacast: false,
     })
@@ -227,17 +301,14 @@ export class AudioBridge {
   async stop () {
     if (this.stopped) return
     this.stopped = true
-    this.listener?.off()
-    this.listener = null
+    for (const listener of this.listeners.values()) listener.off()
+    this.listeners.clear()
     this.pendingWebTracks.clear()
     for (const state of [...this.webStreams.values()]) await this.stopWebTrack(state, true)
     for (const id of [...this.publishers.keys()]) await this.closePublisher(id)
     for (const queue of this.speakerQueues.values()) queue.packets.length = 0
     this.speakerQueues.clear()
-    if (this.observer) {
-      const room = this.observer
-      this.observer = null
-      await room.disconnect().catch(() => {})
-    }
+    for (const observer of [...this.observers.values()]) await observer.room.disconnect().catch(() => {})
+    this.observers.clear()
   }
 }
