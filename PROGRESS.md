@@ -1,5 +1,14 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · 合并 main 准备：正式 Docker Compose 部署教程与 main CI（feat/ts3-bridge）
+
+- 部署教程 [DEPLOY.md](docs/ts3-bridge/DEPLOY.md) 改为面向合并后正式发布的 Docker Compose 流程：只使用 `compose.yaml` + `.env`，`docker compose --profile ts3 pull` / `up -d`；移除正文中的本地构建镜像步骤，要求部署前确认 `ghcr.io/avsba001/quietzone` 与 `ghcr.io/avsba001/quietzone-ts3-bridge` 目标 tag 已由 main/dev/tag 容器工作流发布并可拉取。
+- [AI-DEPLOY.md](docs/ts3-bridge/AI-DEPLOY.md) 同步改为免 Git、纯 Compose 发布镜像流程；镜像未发布时要求停止并报告，不得用源码构建或旧 main 镜像顶替。README、根 DEPLOY、根 AI-DEPLOY、组件 README 与设计文档补充入口。
+- `.github/workflows/ts3-bridge-spike.yml` 触发条件从仅 `feat/ts3-bridge` 扩展为 `main` push 与相关路径的 pull_request（保留分支 push 和 workflow_dispatch），使合并后 main/PR 仍运行 TS3 全部测试。
+- 合并检查：`feat/ts3-bridge` 相对 `origin/main`（`eba6121`）behind 0，分支基线是 main 当前 tip，可快进合并；`container.yml` 的 publish 已同时构建 `quietzone`（amd64/arm64）与 `quietzone-ts3-bridge`（amd64），tag 规则一致。
+- 尚未执行合并或推送 main；正式服务器仍运行当前多频道测试实例（`lab` `ts3-live-6805987`、bridge `ts3-channels-8a3ca49`），没有切换到正式发布镜像。合并后需实际观察容器工作流发布结果，再决定是否把正式测试实例切到发布 tag。
+- 合并前注意：`container.yml` 的 channels/test/publish 路径在本分支尚未通过实际 main 触发验证（此前仅验证分支工作流的 checks/ts3-compose 等）；TS3 工作流已覆盖 main 触发，但容器发布是另一条工作流。
+
 ## 2026-12-29 · TS3 多频道树、成员路由、逐频道音频与正式测试实例更新（feat/ts3-bridge，未并入 main）
 
 - 新增 `src/ts3-query.mjs`（raw TCP ServerQuery：频道/成员列表、创建/编辑/移动/删除频道、移动成员）与 `src/channel-sync.mjs`（持久化 `TS3_CHANNEL_MAP_FILE`，QuietZone 频道 1 复用 TS3 默认频道；公开频道按名称/层级/顺序同步，改名/移动/创建/删除传播；锁定/密码频道不向 TS3 开放并删除镜像，解锁后重建；保留 TS3-only 频道）。
@@ -327,10 +336,3 @@ RTF 不等于总 CPU 占用。DPDFNet 初始化约 17.14 秒，包含加载时�
 
 - 修复 `/lab/` 模型静态响应要求重新验证却没有 ETag 的问题。ONNX/WASM 现在提供内容 ETag；Worker 和推理会话仍按原流程重建。
 - Windows（Git Bash、Node 26）运行 `bash tests/check.sh` 通过。HTTPS 回归以两个 ONNX 和一个 WASM 占位文件验证首次返回 200、切回返回无响应体的 304、同长度内容替换后返回 200 和新 ETag，以及缺失资源仍返回 404。
-- `bash prepare.sh` 在本机命令时限内未完成，`node tests/wasm.cjs` 未运行。还未验证真实浏览器、反代或线上容器。部署后在 `/lab/` 打开浏览器网络面板，取消勾选「停用缓存」，依次运行 GTCRN → DPDFNet → GTCRN，确认切回时 ONNX/WASM 走本地缓存或 304、不再传输文件；若使用自签证书，另核对证书信任状态。
-
-### 2026-12-13：独立模型 CDN 配置
-
-- 三种模型分别支持部署环境变量指定 HTTPS 文件 URL，留空保持同源。镜像内文件仍保留，用作默认来源及 CDN 完整性校验基准。
-- `bash tests/check.sh` 通过：真实 HTTPS 服务检查来源清单、两个 CDN 源与一个本地源的混合配置、源只加入 Worker CSP；模拟 Worker Fetch 验证三个文件来源及校验拒绝篡改内容。
-- 尚未验证公开 CDN 的实际 CORS 和浏览器推理。部署后用当前镜像的原始文件配置 CDN，检查网络面板中的实际下载来源，切换三个模型，并确认关闭配置后恢复同源。

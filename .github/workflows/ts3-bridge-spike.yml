@@ -2,7 +2,16 @@ name: TS3 bridge spike
 
 on:
   push:
-    branches: [feat/ts3-bridge]
+    branches: [main, feat/ts3-bridge]
+  pull_request:
+    paths:
+      - 'bridge/ts3/**'
+      - 'cmd/quietzone/bridge.go'
+      - 'cmd/quietzone/bridge_test.go'
+      - 'cmd/quietzone/main.go'
+      - 'compose.yaml'
+      - 'tests/compose-standalone.sh'
+      - '.github/workflows/ts3-bridge-spike.yml'
   workflow_dispatch:
 
 permissions:

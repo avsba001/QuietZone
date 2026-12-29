@@ -70,7 +70,7 @@ docker compose --profile ts3 ps
 - 需额外放行语音 UDP `QZ_TS3_VOICE_PORT`（默认 9987）；TS3 查询端口 `QZ_TS3_QUERY_PORT`（默认 19011）和文件传输端口 `QZ_TS3_FILETRANSFER_PORT`（默认 19033）只绑定 `127.0.0.1`。持久目录为 `ts3-data/`（TS3）和 `ts3-bridge-data/`（包含 TS3 identity 私钥，按密钥保护，备份时纳入）。
 - 桥接会同步 QuietZone 的公开频道树（名称/层级/顺序）与成员所在频道；**锁定/密码频道不向 TS3 开放**，解锁后才会镜像重建；TS3-only 频道保留。首次启用会在 TS3 创建缺失频道并复用同名公开频道。ServerQuery 使用的 `serveradmin` 密码需写入 `QZ_TS3_QUERY_PASSWORD`（不设时回退 `QZ_SECRET`；复用已有 TS3 数据时必须填写当前 `serveradmin` 密码）。
 - `SELF_SIGNED=true` 时 bridge 会等待并信任 `tls/cert.pem`；`SELF_SIGNED=false` 时必须同时设置 `QZ_TS3_QUIETZONE_URL=http://127.0.0.1:${WEB_PORT}`（与 `WEB_PORT` 相同），因为应用只监听本机 HTTP。可选变量：`QZ_TS3_VOICE_PORT`（默认 9987）、`QZ_TS3_QUERY_PORT`（默认 19011）、`QZ_TS3_QUERY_PASSWORD`、`QZ_TS3_FILETRANSFER_PORT`（默认 19033）、`QZ_TS3_INTERVAL_MS`（默认 1000）、`QUIETZONE_TS3_TAG`（默认 latest）。`QZ_TS3_CHANNEL` 仅为旧单频道模式保留，多频道镜像不使用它限定范围。
-- 该扩展仍在 `feat/ts3-bridge` 分支验证；bridge 镜像的 linux/amd64 构建、多频道树/成员同步、双语/逐频道音频、真实浏览器静音/音量、P2P 与强杀停桥恢复烟测见 PROGRESS。当前未验真实设备听感与 TS3 原生客户端本地音量 UI。`quietzone-ts3-bridge` 由 main/dev/tag 的容器工作流发布；对应 tag 未发布时 `pull` 会失败。
+- 该扩展为可选 `ts3` profile；`quietzone` 与 `quietzone-ts3-bridge` 镜像由 main/dev/tag 的容器工作流发布，部署前确认目标 tag 已发布且可拉取；对应 tag 未发布时 `pull` 会失败。当前未验真实设备听感与 TS3 原生客户端本地音量 UI；完整部署步骤见 [TS3 部署教程](docs/ts3-bridge/DEPLOY.md)。
 
 > TS3 profile 的完整从零部署步骤、许可与端口、备份回滚和排错见 [TS3 部署教程](docs/ts3-bridge/DEPLOY.md) 与 [AI 部署任务书](docs/ts3-bridge/AI-DEPLOY.md)。
 

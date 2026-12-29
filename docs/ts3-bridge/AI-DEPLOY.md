@@ -5,7 +5,7 @@
 
 ## 用户可复制的指令
 
-> 在我指定的 Linux 主机 `/opt/quietzone` 部署带可选 TS3 桥接的 QuietZone，启用 `ts3` profile。先备份现有配置和 TS3 数据，不要覆盖已有数据或密钥。使用已确认可拉取的正式镜像 tag；若 bridge 镜像尚未发布，先告知我并在我确认后按源码本地构建。确认 TeamSpeak 许可和 32 槽限制，选好公网语音 UDP 端口；生成新的 TS3 共享令牌与查询口令，保留已有 `QZ_SECRET`/`QZ_ADMIN`/`QZ_PIN`。启动后验证五个服务、频道树与成员同步、双向音频和未授权 401；只报告访问方式、镜像 tag、备份位置、验收结果与未验证项。
+> 在我指定的 Linux 主机 `/opt/quietzone` 部署带可选 TS3 桥接的 QuietZone，启用 `ts3` profile。先备份现有配置和 TS3 数据，不要覆盖已有数据或密钥。使用已发布且可拉取的正式镜像 tag；若镜像尚未发布，停止并告知我，不要用源码构建或旧 main 镜像顶替。确认 TeamSpeak 许可和 32 槽限制，选好公网语音 UDP 端口；生成新的 TS3 共享令牌与查询口令，保留已有 `QZ_SECRET`/`QZ_ADMIN`/`QZ_PIN`。启动后验证五个服务、频道树与成员同步、双向音频和未授权 401；只报告访问方式、镜像 tag、备份位置、验收结果与未验证项。
 
 按实际环境修改示例；已有实例只更新明确要求的字段，不重建无关服务，不清空数据。
 
@@ -14,7 +14,7 @@
 1. 确认主机、部署目录、维护窗口、Linux、Docker Engine、Compose v2.24.4+、OpenSSL、curl、空闲端口与安全组/NAT。不要清空防火墙或影响 SSH。
 2. 检查现有 `compose.yaml`、`.env`、`data/`、`tls/`、`runtime/`、`ts3-data/`、`ts3-bridge-data/` 与运行中的容器。已有实例先备份：停 `ts3-bridge` 与 `ts3`，保存配置、证书、数据与哈希，SQLite 用一致性备份；细节见 [部署教程第 4 节](DEPLOY.md#4-修改升级备份与回滚)。
 3. 核对 TeamSpeak 许可：Unlicensed 仅限非商业、一个虚拟服务器、最多 32 槽；每个网页用户对应的 TS3 身份也占槽。商业部署须另行确认授权。不要将测试实例当作已获商业授权。
-4. 确认 QuietZone 镜像包含桥接后端；只配 TS3 profile 搭配旧 `main` 镜像时 `/api/bridge/members` 不存在。确认 `ghcr.io/avsba001/quietzone-ts3-bridge:<tag>` 已发布且可拉取；未发布时不要假称可用。当前分支验证可按 [部署教程第 0 节](DEPLOY.md#0-许可镜像与端口) 本地构建，本地 tag 用 `QUIETZONE_TAG`/`QUIETZONE_TS3_TAG` 固定，并跳过对应 `pull`。
+4. 确认 QuietZone 镜像包含桥接后端；只配 TS3 profile 搭配旧 `main` 镜像时 `/api/bridge/members` 不存在。确认 `ghcr.io/avsba001/quietzone:<tag>` 与 `ghcr.io/avsba001/quietzone-ts3-bridge:<tag>` 都已由 main/dev/tag 的容器工作流发布且可拉取；未发布时停止并报告，不得用源码本地构建或未验证 `latest` 顶替。部署只走 Docker Compose 的 pull/up 流程。
 5. 端口：除网页、媒体、STUN 外，TS3 语音 UDP `QZ_TS3_VOICE_PORT` 必须对外可达且不与 `MEDIA_UDP_PORT`/`STUN_PORT`/宿主已有服务冲突；查询 `QZ_TS3_QUERY_PORT`、文件 `QZ_TS3_FILETRANSFER_PORT`（默认 19011/19033）只绑定 `127.0.0.1`，不对外放行；不要公开 7880。若宿主机已有独立 TS3/ServerQuery 占 10011 等端口，保留它不动，给本扩展选不同端口。
 
 ## 二、参数与凭据
@@ -27,7 +27,7 @@
 
 ## 三、新装与启动
 
-在选定目录放置同版本 `compose.yaml`。运行前替换下方两个 `REPLACE_WITH_*_TAG`。已有 `.env` 不执行覆盖初始化。不要启用 shell 跟踪，也不要把完整 `.env` 写入报告。
+在选定目录放置同版本 `compose.yaml`。默认镜像 tag 为 `latest`；正式部署建议在 `.env` 追加 `QUIETZONE_TAG=<发布 tag>` 与 `QUIETZONE_TS3_TAG=<同一发布 tag>`（同一次发布，不能只固定一个）。已有 `.env` 不执行覆盖初始化。不要启用 shell 跟踪，也不要把完整 `.env` 写入报告。
 
 ~~~bash
 docker compose version
@@ -51,13 +51,11 @@ SELF_SIGNED=true
 QZ_ADMIN=$admin
 QZ_PIN=$pin
 QZ_SECRET=$secret
-QUIETZONE_TAG=REPLACE_WITH_QUIETZONE_TAG
 QZ_TS3_TOKEN=$ts3token
 QZ_TS3_QUERY_PASSWORD=$ts3query
 QZ_TS3_VOICE_PORT=11269
 QZ_TS3_QUERY_PORT=19011
 QZ_TS3_FILETRANSFER_PORT=19033
-QUIETZONE_TS3_TAG=REPLACE_WITH_BRIDGE_TAG
 EOF_ENV
 )
 ~~~
@@ -68,13 +66,13 @@ EOF_ENV
 docker compose config --quiet && docker compose --profile ts3 pull && docker compose --profile ts3 up -d
 ~~~
 
-若使用分支本地构建镜像（见 [部署教程第 0 节](DEPLOY.md#0-许可镜像与端口)）或只更新参数，跳过会拉取本地 tag 的 `pull`：
+若只更新参数而未改变镜像 tag，可跳过 `pull`，直接：
 
 ~~~bash
 docker compose config --quiet && docker compose --profile ts3 up -d
 ~~~
 
-已有实例升级：先按第一节备份；保留 `data/`、`tls/`、`ts3-data/`、`ts3-bridge-data/` 和旧密钥；只修改明确要求的字段/tag，用本版本 `compose.yaml` 后执行 `docker compose --profile ts3 up -d`。不要执行会改变未授权服务的全局清理命令。
+已有实例升级：先按第一节备份；保留 `data/`、`tls/`、`ts3-data/`、`ts3-bridge-data/` 和旧密钥；只修改明确要求的字段/tag，用本版本 `compose.yaml` 后执行 `docker compose --profile ts3 pull && docker compose --profile ts3 up -d`（只改参数时可不 pull）。不要执行会改变未授权服务的全局清理命令。
 
 ## 四、验收
 
@@ -99,7 +97,7 @@ echo
 - 回滚到上一版本：停 `ts3-bridge`/`ts3`，恢复旧 `compose.yaml`/`.env` 与旧 tag；必要时恢复 `ts3-data/`、`ts3-bridge-data/`，再 `docker compose --profile ts3 up -d`。不要用较新数据库覆盖旧数据，不得擅自删除数据目录或替换私钥。
 - 取消扩展：`docker compose --profile ts3 stop ts3-bridge ts3`，`docker compose --profile ts3 rm -sf ts3-bridge ts3`，恢复启用前 `compose.yaml`/`.env` 后 `docker compose up -d`；保留 `ts3-data/`、`ts3-bridge-data/` 除非用户明确要求删除。移除 `QZ_TS3_TOKEN` 后接口关闭，虚拟成员 15 秒内过期。
 - 缺少 `QUIETZONE_BRIDGE_TOKEN`/`TS3_QUERY_PASSWORD`：补齐 `QZ_TS3_TOKEN`/`QZ_TS3_QUERY_PASSWORD`；查询密码必须与现有 TS3 `serveradmin` 一致。
-- `docker compose pull` 找不到 bridge tag：说明 tag 未发布或写错；不要用未验证 `latest` 顶替，改用已发布 tag 或获准后本地构建。
+- `docker compose pull` 找不到 bridge tag：说明 tag 未发布或写错；不要用未验证 `latest` 顶替，也不要改为源码本地构建。停止部署，确认 main/dev/tag 容器工作流发布成功后重试，或改用已发布 tag。
 - `524`/`3329`/`ClientIsFlooding`：只运行一个 bridge 实例，避免手动高频查询或连续重启，等待封禁过去；不要缩短查询节奏。`521`：强杀后旧 TS3 identity 尚在，桥接会等待超时后重连，不要连续重启或多个实例共用 identity 文件。
 - TS3 看不到某频道：锁定/密码频道按设计不同步；解锁后等待一个同步周期。现有同名公开 TS3 频道会被复用并随 QuietZone 改名/移动。TS3 槽位满时减少并发或解决授权，不要绕过许可。
 - 当前尚未验证或未完成：正式发布推送/拉取、真实 TS3 客户端本地音量 UI、真实设备听感/延迟/CPU、正常 SIGTERM/TS3 重启/LiveKit 断连/token 轮换/多实例、槽位与 `maxUsers` 预算、跨重登稳定 identity。如实报告，不用代码存在替代联调通过。

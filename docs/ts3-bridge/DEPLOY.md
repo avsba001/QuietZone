@@ -1,11 +1,11 @@
 
 # QuietZone + TeamSpeak 3 双向桥接部署教程
 
-适用于 Linux Docker Engine、Docker Compose v2.24.4+。与 [main 部署教程](../../DEPLOY.md) 一样使用单个 `compose.yaml` + 本机 `.env`；启用 `ts3` profile 后额外启动官方 TeamSpeak 3 Server 与 `ts3-bridge`，默认仍只运行 `lab`、`sfu`、`stun`。
+适用于 Linux Docker Engine、Docker Compose v2.24.4+。与 [main 部署教程](../../DEPLOY.md) 一样，只需要单个 `compose.yaml` 和本机 `.env`，无需 Git、源码或编译；启用 `ts3` profile 后额外启动官方 TeamSpeak 3 Server 与 `ts3-bridge`，默认仍只运行 `lab`、`sfu`、`stun`。
 
 [AI 部署任务书](AI-DEPLOY.md) · [方案与验收记录](README.md) · [组件 README](../../bridge/ts3/README.md)
 
-> **当前状态**：本教程对应 `feat/ts3-bridge` 分支，尚未合并到 `main`。bridge 镜像的 GHCR 发布步骤已写入容器工作流，但分支 push 不触发；未发布时需在服务器上按分支源码构建镜像。真实设备听感、TS3 原生客户端本地音量、完整故障矩阵和生产常驻仍需验收。
+> **适用版本**：本教程面向合并到 `main` 后的正式发布镜像，按 Docker Compose 部署。先确认 `ghcr.io/avsba001/quietzone` 与 `ghcr.io/avsba001/quietzone-ts3-bridge` 的目标 tag 已由 main 容器工作流发布并可拉取；镜像未发布时不要在本教程流程中改为源码构建。真实设备听感、TS3 原生客户端本地音量和完整故障矩阵仍未人工验收。
 
 ## 0. 许可、镜像与端口
 
@@ -15,16 +15,10 @@
 
 ### 镜像
 
-- QuietZone `lab` 必须使用**包含桥接后端**的镜像（本分支构建；或合并后带桥接功能的正式发布 tag）。只把旧 `main` 镜像与 `ts3` profile 搭配时，`/api/bridge/members` 不存在。
-- 正式发布路径：main/dev/tag 的 `.github/workflows/container.yml` 会构建并推送 `ghcr.io/avsba001/quietzone-ts3-bridge:<tag>`（linux/amd64）。使用前确认目标 tag 已发布且可拉取；不要把未验证的 `latest` 当作固定版本。
-- 当前分支验证时可在仓库根目录本地构建两个镜像：
-
-```bash
-docker build --platform linux/amd64 -t ghcr.io/avsba001/quietzone:ts3-local .
-docker build --platform linux/amd64 -t ghcr.io/avsba001/quietzone-ts3-bridge:ts3-local bridge/ts3
-```
-
-然后在 `.env` 中设置 `QUIETZONE_TAG=ts3-local`、`QUIETZONE_TS3_TAG=ts3-local`；本地构建的镜像不要再执行会拉取同名 tag 的 `pull`。
+- QuietZone `lab` 与 bridge 必须来自**包含桥接功能的正式发布镜像**。`.github/workflows/container.yml` 的 publish 作业在 main/dev/tag 上构建并推送 `ghcr.io/avsba001/quietzone`（linux/amd64、linux/arm64）和 `ghcr.io/avsba001/quietzone-ts3-bridge`（linux/amd64）；main→`latest`、dev→`dev`、tag→同名 tag 及 sha。部署前确认目标 tag 已发布且可拉取；不要把未验证的 `latest` 当作固定版本。
+- 只把旧 `main` 镜像与 `ts3` profile 搭配时，`/api/bridge/members` 不存在，桥接不可用；必须换到包含桥接功能的发布版本。
+- 默认 `.env` 可不写镜像 tag（都为 `latest`）。生产部署建议显式设置 `QUIETZONE_TAG=<发布 tag>` 与 `QUIETZONE_TS3_TAG=<同一发布 tag>`，使用同一次发布；不要只固定其中一个。
+- 本教程的部署流程只使用 `docker compose pull/up`；本地源码构建仅用于开发分支验证，不属于正式部署步骤。
 
 ### 端口
 
@@ -62,18 +56,16 @@ SELF_SIGNED=true
 QZ_ADMIN=$admin
 QZ_PIN=$pin
 QZ_SECRET=$secret
-QUIETZONE_TAG=REPLACE_WITH_QUIETZONE_TAG
 QZ_TS3_TOKEN=$ts3token
 QZ_TS3_QUERY_PASSWORD=$ts3query
 QZ_TS3_VOICE_PORT=11269
 QZ_TS3_QUERY_PORT=19011
 QZ_TS3_FILETRANSFER_PORT=19033
-QUIETZONE_TS3_TAG=REPLACE_WITH_BRIDGE_TAG
 EOF_ENV
 )
 ~~~
 
-把两个 `REPLACE_WITH_*_TAG` 改成第 0 节确认过的镜像 tag。`QZ_PIN` 可留空（访客无需口令）；`QZ_ADMIN`、`QZ_SECRET`、`QZ_TS3_TOKEN` 与 `QZ_TS3_QUERY_PASSWORD` 必须保密。
+默认镜像 tag 为 `latest`。正式部署建议在 `.env` 再追加 `QUIETZONE_TAG=<发布 tag>` 和 `QUIETZONE_TS3_TAG=<同一发布 tag>`（同一次发布，不要只固定其中一个）。`QZ_PIN` 可留空（访客无需口令）；`QZ_ADMIN`、`QZ_SECRET`、`QZ_TS3_TOKEN` 与 `QZ_TS3_QUERY_PASSWORD` 必须保密。
 
 关键变量：
 
@@ -93,18 +85,12 @@ EOF_ENV
 
 ## 2. 启动与验证
 
-正式发布镜像：
+在部署目录执行（正式发布镜像）：
 
 ~~~bash
 docker compose config --quiet && docker compose --profile ts3 pull && docker compose --profile ts3 up -d
 docker compose --profile ts3 ps
 docker compose --profile ts3 logs --tail 60 ts3-bridge
-~~~
-
-本地构建镜像（`QUIETZONE_TS3_TAG=ts3-local` 等）跳过 `pull`，直接：
-
-~~~bash
-docker compose config --quiet && docker compose --profile ts3 up -d
 ~~~
 
 预期五个服务 `lab`、`sfu`、`stun`、`ts3`、`ts3-bridge` 为 running；`ts3-bridge` 日志出现 `TS3 bridge started (multi-channel mirror)`，且没有反复出现 `401`、`521`、`524`、`3329` 或 `TS3 bridge tick failed`。仅用默认 `docker compose up -d` 不会启动 TS3 两个服务。
@@ -168,7 +154,7 @@ docker compose --profile ts3 up -d
 
 ### 升级与回滚
 
-- 升级：备份后修改 tag，发布镜像执行 `docker compose --profile ts3 pull && docker compose --profile ts3 up -d`；本地镜像跳过 `pull`。保留 `data/`、`ts3-data/`、`ts3-bridge-data/`，不要清空；验证五个服务、频道树、成员移动和音频后再宣告完成。
+- 升级：备份后修改 tag，执行 `docker compose --profile ts3 pull && docker compose --profile ts3 up -d`。保留 `data/`、`ts3-data/`、`ts3-bridge-data/`，不要清空；验证五个服务、频道树、成员移动和音频后再宣告完成。
 - 回滚到上一版本：停 `ts3-bridge`、`ts3`，恢复备份的 `compose.yaml`、`.env`（或至少恢复旧 tag），必要时恢复 `ts3-data/` 与 `ts3-bridge-data/`，再 `docker compose --profile ts3 up -d`。不要用较新的数据库覆盖旧数据。
 - 回滚到纯 `main` 默认三服务：
 
@@ -186,7 +172,7 @@ docker compose up -d
 ## 5. 常见问题
 
 - **bridge 启动即退出，提示缺少 `QUIETZONE_BRIDGE_TOKEN` / `TS3_QUERY_PASSWORD`**：`.env` 未设置 `QZ_TS3_TOKEN` / `QZ_TS3_QUERY_PASSWORD`，或 `.env` 不在 compose 目录。补齐后 `docker compose --profile ts3 up -d`。
-- **`docker compose pull` 找不到 `quietzone-ts3-bridge:<tag>`**：该 tag 尚未发布到 GHCR，或 `QUIETZONE_TS3_TAG` 写错。使用已发布 tag，或按第 0 节在服务器本地构建并跳过该镜像的拉取。
+- **`docker compose pull` 找不到 `quietzone-ts3-bridge:<tag>`**：该 tag 尚未发布到 GHCR，或 `QUIETZONE_TS3_TAG` 写错。确认 main/dev/tag 的容器工作流已成功并等待发布完成，或改用已发布的 tag；本部署流程不使用本地构建镜像。
 - **出现 `524`、`3329`、`ClientIsFlooding`**：ServerQuery 或语音连接触发 TS3 反洪泛。确认只运行一个 `ts3-bridge` 实例、没有手动高频查询或反复重启，等待封禁时间过去。桥接内部按 400ms 间隔发送查询命令并在短 524 后重试，不要调小该间隔。
 - **`521 too many clones already connected`**：强杀/重启 bridge 后旧 TS3 identity 仍在线。桥接会等待旧身份超时后重连；不要连续重启容器或同时启动多个使用同一 identity 文件的 bridge。
 - **ServerQuery 登录失败或 bridge 日志有 `not connected`**：`QZ_TS3_QUERY_PASSWORD` 与 TS3 当前 `serveradmin` 密码不一致。复用已有 TS3 数据时使用原部署的 serveradmin 密码；全新安装则让 TS3 与 bridge 使用同一个 `QZ_TS3_QUERY_PASSWORD`。
@@ -197,7 +183,7 @@ docker compose up -d
 
 ## 6. 当前限制与验收边界
 
-- 仅在 `feat/ts3-bridge` 分支验证，未合并 `main`；bridge 的 GHCR 发布步骤尚未实际跑过，正式发布前不要直接对公网长时间使用。
+- 镜像发布工作流首次在合并到 `main` 后实际运行；部署前必须先确认目标 tag 已发布且可拉取。功能验证和正式发布是两道门，未完成发布确认前不要对公网长期使用。
 - 锁定/密码频道不向 TS3 同步；不提供跨系统管理员移动/文字消息同步；已有同名公开 TS3 频道会被复用并随 QuietZone 改名/移动；TS3-only 频道保留。
 - 尚未验证：正常 SIGTERM 停桥、TS3 Server 重启/不可用、LiveKit 断连、token/密码轮换、多实例、TS3 原生客户端本地音量 UI、真实设备听感/延迟/CPU、虚拟成员计入 `maxUsers`/槽位预算、跨重登稳定 identity。
 - 自动化测试使用 fake microphone 与协议 TS3 客户端；人工听感和用户环境验收仍需执行。完整验收记录见 [PROGRESS.md](../../PROGRESS.md) 与 [方案文档](README.md)。
