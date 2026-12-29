@@ -146,6 +146,8 @@ jobs:
             if curl -fsS http://127.0.0.1:19880/ >/dev/null && curl -fsS http://127.0.0.1:18445/api/tree >/dev/null; then exit 0; fi
             sleep 0.25
           done
+          echo "::error title=LiveKit startup::$(tail -c 2500 "$RUNNER_TEMP/livekit.log" | tr '\n' ' ' | sed 's/%/%25/g')"
+          echo "::error title=QuietZone startup::$(tail -c 2500 "$RUNNER_TEMP/quietzone.log" | tr '\n' ' ' | sed 's/%/%25/g')"
           cat "$RUNNER_TEMP/livekit.log" "$RUNNER_TEMP/quietzone.log"
           exit 1
       - name: Let the TeamSpeak service become ready
