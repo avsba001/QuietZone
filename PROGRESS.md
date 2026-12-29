@@ -1,5 +1,12 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · TS3 2+2 双向音频与逐监听者隔离（feat/ts3-bridge，未并入 main）
+
+- 新增 `audio-quad.integration.test.mjs`：2 网页 + 2 TS3 同时在线；TS3 C/D 分别收到 Web A/B 两个独立 TS3 身份的音频；C/D 的音频分别成为独立 LiveKit 参与者，A/B 各收到两个 TS3 音轨；另在 LiveKit 订阅层取消 Web A 对 TS3 C 的订阅，确认仅 A 停收 C、B 继续收且 A 仍收 D。
+- 修复 `ensurePublisher` 复用 bug（提交 `5f69edd`）：已存在 publisher 时返回 `await existing.ready` 的 undefined，导致每路 TS3→LiveKit 只送第一帧后清空队列；调试由 CI 注解中的逐 peer 帧数/能量与桥接解码统计定位。
+- CI 将 1+1 与 2+2 音频测试拆成各自独立 TS3 容器的 matrix job，避免 antiflood 3329；最终 GitHub Actions run [52447469487](https://github.com/avsba001/QuietZone/actions/runs/52447469487)（commit `97d622e`）全部成功。
+- 仍不等于浏览器端验收：尚未通过真实 QuietZone UI 验证合成成员的逐人静音/音量、TS3 原生端独立音量、P2P 场景、真实设备/延迟/CPU、Compose/arm64 与稳定身份；虚拟成员仍不占 maxUsers。
+
 ## 2026-12-29 · TS3 方案 B 音频切片（1 网页 ↔ 1 TS3，feat/ts3-bridge，未并入 main）
 
 - 新增 `bridge/ts3/src/audio-bridge.mjs`、`audio-codec.mjs`、`livekit-token.mjs`：LiveKit observer 订阅网页音轨→Opus→对应网页成员的 TS3 client；leader TS3 client 的 `voiceData` 按 clientID 映射到虚拟成员，为每个 TS3 用户建独立 LiveKit Room/`AudioSource`，identity 为 `<虚拟ID>-0`；过滤自己的 clientID 防回声。`main.mjs` 在 LiveKit 三项环境变量齐全时启用音频并在每次 presence tick 后 sync，否则保持 presence-only。

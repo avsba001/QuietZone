@@ -1,6 +1,6 @@
 # TeamSpeak 3 双向桥接（方案 B）· 分支调研与首阶段方案
 
-> **状态（2026-12-29）**：仅在 `feat/ts3-bridge` 分支推进，未并入 `main`；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence 垂直切片，以及 1 个网页用户 ↔ 1 个 TS3 用户的双向音频切片。2+2 音频、逐人静音/音量、Compose 启用与生产部署尚未完成。
+> **状态（2026-12-29）**：仅在 `feat/ts3-bridge` 分支推进，未并入 `main`；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence 垂直切片，以及 1+1 和 2+2 的双向音频自动化烟测（含逐监听者 LiveKit 订阅隔离）。浏览器 UI 的逐人静音/音量、P2P 场景、真实设备与 Compose 启用尚未完成。
 
 ## 已确认的目标
 
@@ -45,7 +45,7 @@
 - **验证**：Go `bridge_test.go` 5 个测试覆盖令牌、404 禁用、快照替换、校验、租约、与 session ID 冲突；Node 单元测试覆盖 ID/昵称、QuietZone HTTP 接口、同频道/忽略 bridge 成员/逐 tick 幂等与 stop 清理。GitHub Actions run 52317691152（commit `c47aa94`，`ts3-bridge-spike.yml`）的 `checks`、`ts3-spike`、`ts3-presence` 全部通过；`ts3-presence` 在真实官方 TS3 3.13.9 与临时 QuietZone 服务上加入 Web A/Web B、TS3 C/D，断言两端四个独立成员，C 断开、B 离开、bridge stop 后双方都清理，无重复。
 - **presence 切片留下的限制**：虚拟成员不占 `maxUsers` 名额；identity 以当前网页会话 `member.id` 为键，网页重登会得到新的 TS3 身份（尚未按稳定偏好 ID 持久化）；虚拟成员仅通过快照进入成员列表，尚未添加 UI 标识或设置入口；尚未配置 TS3 槽位预算、权限检查或 Compose profile；presence 同步为 1 秒轮询，重启/重连时按下一次 tick 收敛。
 
-## 已落地：音频切片（1 网页 ↔ 1 TS3）
+## 已落地：音频切片（1+1 与 2+2）
 
 - **网页→TS3**（`bridge/ts3/src/audio-bridge.mjs`）：桥接用只订阅的 LiveKit observer 进入 `quietzone-<频道>`，对每个 `TrackSubscribed` 的网页音频按 `participant.identity.split('-')[0]` 找网页成员，`AudioStream` 取 48k/单声道/20ms PCM，`opusscript` 以 32kbps 编成 Opus（≤484 字节），由该网页成员自己的 TS3 client `sendVoice`。忽略非网页参与者（包括桥接自己发布的 TS3 音轨），避免回声。
 - **TS3→网页**：只选一个 leader TS3 client 监听 `voiceData`（忽略 whisper、空结束帧和非 Opus 编解码），用 `presence.nativeByClientID` 把 `clientID` 映到稳定虚拟成员 ID，再按每个虚拟成员建立自己的 LiveKit Room + `AudioSource`，以 `<虚拟ID>-0` 为 participant identity 发布独立音轨。逐人队列最多 50 帧，连接失败丢弃该批并等下一帧重试。
@@ -54,7 +54,14 @@
 - **验证**：GitHub Actions run [52441786124](https://github.com/avsba001/QuietZone/actions/runs/52441786124)（commit `bbbc583`）的 `checks`、`ts3-spike`、`ts3-presence`、`ts3-audio` 四项全部成功。`ts3-audio` 在 Ubuntu runner 上用官方 TS3 3.13.9 容器 + LiveKit 1.9.9 + 临时 QuietZone 服务，让一个网页用户在 LiveKit 发布 440Hz 正弦 PCM，经桥接由该网页成员的 TS3 身份送给 TS3 C（断言收到有效 Opus 帧并解码有能量）；再由 TS3 C 发送 880Hz Opus 帧，断言它被发布为独立 LiveKit 参与者且网页房间收到有能量 PCM。
 - **尚未验证/未实现**：2 网页 + 2 TS3 同时双向音频、网页逐人静音/音量与 TS3 原生独立音量的组合验收、P2P 场景下的桥接、真实设备/延迟/CPU、Compose profile、容器 amd64/arm64 构建、重连/密钥轮换/多实例。音频集成目前是 1+1 的自动化烟测，不等于 HANDOFF 的首轮四成员验收通过。
 
-## 首阶段架构（presence 与 1+1 音频已实现，后续待做）
+### 2+2 音频与逐监听者隔离（2026-12-29）
+
+- 新增 `bridge/ts3/test/audio-quad.integration.test.mjs`：Web A/B 各用独立 LiveKit Room 发布不同频率 PCM，同时在线的 TS3 C/D 均按发送方 clientID 收到两条独立 web 身份音轨；C/D 的音频分别发布为 `ts3<virtualId>-0` 独立 LiveKit 参与者，A/B 都收到两条有能量的独立音轨，并断言 A/B 的 TS3 clientID 不同、C/D 不收到自己的声音。
+- 测试还模拟逐监听者静音：在 Web A 的 room 中对 TS3 C 的 `RemoteTrackPublication.setSubscribed(false)` 后，A 不再增加 TS3 C 的收帧而 B 继续收，且 A 仍能收 TS3 D。**这是 LiveKit SDK 订阅层的隔离烟测，不是浏览器按钮/音量 UI 验收。**
+- 调试发现并修复了真实 bug（`5f69edd`）：`ensurePublisher` 对已创建的 publisher 返回 `existing.ready` 的 `undefined` 解析值，导致每个 TS3→LiveKit 音轨只送第一帧后队列被清空。修复为等待 ready 后返回 publisher 本身。
+- CI 中 1+1 与 2+2 两个测试文件改为独立 matrix job、各自启动独立 TS3 容器，避免并行或紧接建连触发 antiflood 3329。最终 run [52447469487](https://github.com/avsba001/QuietZone/actions/runs/52447469487)（commit `97d622e`）全部成功。
+
+## 首阶段架构（presence 与 1+1/2+2 音频烟测已实现，后续待做）
 
 ```
 网页 A/B ──LiveKit 房间── QuietZone Go 服务（成员/静音/权限/状态）
@@ -79,7 +86,7 @@
 
 ## 下一步（按依赖顺序）
 
-1. **2+2 音频与静音/音量验收（下一步）**：扩展 `ts3-audio` 到 Web A/B + TS3 C/D，双方各听到两份且不重复、无自回声；网页本地静音/逐人音量只影响本人，TS3 原生控制在 C/D 本地验证；测停桥后的网页 SFU/P2P 通话。
+1. **浏览器 UI 与 P2P 验收（下一步）**：用真实 QuietZone 页面（两个浏览器）加入真实 TS3 C/D，确认虚拟成员显示、逐人本地静音/音量只影响本人、TS3 原生控制在 C/D 本地独立生效；验证停桥后的网页 SFU/P2P 通话和桥接失败隔离。
 2. **真实设备、延迟与资源**：用两台设备与真实 Audio 输入验证 20ms 帧、Opus 32kbps、延迟、CPU/内存与 `AudioSource` 队列；验证 `@livekit/rtc-node` 在 amd64/arm64 容器构建、原生绑定；决定是否换 Go 端实现。
 3. **稳定身份与状态**：当前 identity 是当前网页会话 `member.id`，重登会换 TS3 身份；需要可信 bridge 专用状态或稳定客户标识，再持久化 identity、偏好、断线重连和清理策略。
 4. **生命周期与权限**：验证 bridge 停止/重启、会话过期、强制闭麦、成员移动、心跳/租约竞争、publisher 重连和队列上限；配置 TS3 槽位/`maxUsers` 与权限检查，再写 Compose 可选 profile。
