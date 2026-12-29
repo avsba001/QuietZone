@@ -106,8 +106,6 @@ jobs:
 
   ts3-audio:
     name: ts3-audio (${{ matrix.test }})
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -177,12 +175,3 @@ jobs:
             echo "::error title=TS3 audio integration::$(tail -c 3000 "$log" | tr '\n' ' ' | sed 's/%/%25/g')"
           fi
           exit $code
-      - name: Capture failed audio log for debugging
-        if: failure()
-        run: |
-          git config user.name 'quietzone-ci'
-          git config user.email 'quietzone-ci@users.noreply.github.com'
-          cp "$RUNNER_TEMP/audio-test.log" bridge/ts3-test-failure.log
-          git add bridge/ts3-test-failure.log
-          git commit -m 'ci: capture audio integration failure [skip ci]' || true
-          git push --force origin HEAD:refs/heads/ci-ts3-debug
