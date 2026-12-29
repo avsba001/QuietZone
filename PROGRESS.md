@@ -1,5 +1,13 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · TS3 正式服务器常驻测试部署（feat/ts3-bridge，未并入 main）
+
+- 用户要求保留正式服务器供其测试：部署前再次完整备份到 `/opt/quietzone/backups/before-ts3-live.zsJ1bH`（含 compose/.env/tls/data/SQLite 一致备份/哈希，SQLite 校验 ok）；保留第一次回滚备份 `before-ts3-profile.lMQgJT`。
+- 以当前分支 `6805987` 构建 `ts3-live-6805987` app（原镜像替换为分支 linux/amd64 二进制）与 bridge（分支源码 + 修复反洪泛退避）镜像，写入新 `QZ_TS3_TOKEN`、测试 tag、`QZ_TS3_VOICE_PORT=11268`、`QZ_TS3_QUERY_PORT=19011`、`QZ_TS3_FILETRANSFER_PORT=19033`，执行 `docker compose --profile ts3 up -d`。
+- 部署后：五服务 running；`/api/tree` voice=true、4 频道、成员 0；桥接接口无令牌 401/带令牌 200；`11268/UDP` 监听、`19011/19033` 仅 127.0.0.1；bridge 日志 `TS3 bridge started for channel 1 (presence + audio)`。
+- 部署后再次执行生产自动化验收（fake mic + 协议 TS3 客户端，真实正式环境）：P2P 直连、四成员双向可见、TS3 C/D 收到两路网页音频、两页播放 TS3 C/D 音轨、本地静音/50% 成员音量只影响 Web A 的 TS3 C，全部通过；测试会话清理后成员回到 0。
+- **当前正式环境处于测试部署状态**（`quietzone-ts3-bridge` 等测试容器运行，测试镜像 tag `ts3-live-6805987`），等待用户真实浏览器/TS3 客户端/真实设备人工验收。不要将当前测试实例当作已通过人工验收或已发布版本；若停止测试须用 `before-ts3-live.zsJ1bH` 回滚并清理测试容器/数据目录/镜像。`main` 仍未合并，`container.yml` 发布路径仍未实跑。
+
 ## 2026-12-29 · TS3 停桥故障隔离与反洪泛退避（feat/ts3-bridge，未并入 main）
 
 - `bridge/ts3/test/ui.integration.mjs` 扩展：页面增加 5 秒会话心跳与 RTCPeerConnection 跟踪；SIGKILL bridge 后要求 Web A/B 保持“已连接语音”、P2P 音频包在停桥后及 15 秒租约到期后持续增长；虚拟成员到期后从 `/api/tree` 与两页成员列表消失；重启 bridge 后要求 stable virtual ID、TS3 视角每个网页身份唯一、浏览器音轨恢复和 TS3 C/D 重新收到两路网页音频。
