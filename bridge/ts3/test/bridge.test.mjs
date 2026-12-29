@@ -91,3 +91,40 @@ test('virtualMembers filters by configured channel and maps client IDs out of th
     { id: 9, clientID: 9, name: 'Native', channelID: 1n },
   ], new Set([3]), 1), [{ id: memberIdForTs3('9'), name: 'Native', channel: 1 }])
 })
+
+test('presence bridge backs off exponentially after TS3 connect is flood-banned', async () => {
+  const qz = new FakeQuietZone([{ id: 'web-a', name: 'Web A', channel: 1, bridge: false }])
+  const gateway = new FakeGateway([])
+  let attempts = 0
+  let fail = true
+  gateway.connectWeb = async (memberId, name) => {
+    attempts++
+    if (fail) throw new Error('connection failed: banned (flood prevention) (3329)')
+    const handle = { memberId, name }
+    gateway.connected.set(memberId, handle)
+    return handle
+  }
+  let clock = 1000
+  const bridge = new PresenceBridge({
+    quietzone: qz, gateway, channelId: 1, connectDelayMs: 0, now: () => clock,
+    connectRetryMs: 8000, maxConnectRetryMs: 60000, sleep: async () => {},
+  })
+
+  await assert.rejects(bridge.tick(), /3329/)
+  assert.equal(attempts, 1)
+  clock = 1500
+  await bridge.tick()
+  assert.equal(attempts, 1, 'no new connect inside the cooldown window')
+  clock = 9000
+  await assert.rejects(bridge.tick(), /3329/)
+  assert.equal(attempts, 2, 'retry once the first cooldown has elapsed')
+  clock = 20000
+  await bridge.tick()
+  assert.equal(attempts, 2, 'second failure doubles the cooldown')
+  clock = 25000
+  fail = false
+  await bridge.tick()
+  assert.equal(attempts, 3)
+  assert.equal(bridge.clients.size, 1)
+  assert.equal(bridge.connectRetryCount, 0)
+})

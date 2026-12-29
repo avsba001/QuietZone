@@ -17,8 +17,13 @@ export class TeamspeakGateway {
       ...(this.serverPassword ? { serverPassword: this.serverPassword } : {}),
       ...(this.defaultChannel ? { defaultChannel: this.defaultChannel } : {}),
     })
-    await client.connect({ signal: timeout() })
-    await client.view.whenReady({ signal: timeout() })
+    try {
+      await client.connect({ signal: timeout() })
+      await client.view.whenReady({ signal: timeout() })
+    } catch (error) {
+      await client.disconnect().catch(() => {})
+      throw error
+    }
     const handle = {
       memberId,
       name,

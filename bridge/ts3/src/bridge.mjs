@@ -17,13 +17,21 @@ export function virtualMembers (entries, ownClientIds, channel) {
 }
 
 export class PresenceBridge {
-  constructor ({ quietzone, gateway, channelId, connectDelayMs = 800, sleep = defaultSleep, log = console }) {
+  constructor ({
+    quietzone, gateway, channelId, connectDelayMs = 800, sleep = defaultSleep, log = console,
+    connectRetryMs = 8000, maxConnectRetryMs = 60000, now = () => Date.now(),
+  }) {
     this.quietzone = quietzone
     this.gateway = gateway
     this.channelId = channelId
     this.connectDelayMs = connectDelayMs
     this.sleep = sleep
     this.log = log
+    this.connectRetryMs = connectRetryMs
+    this.maxConnectRetryMs = maxConnectRetryMs
+    this.now = now
+    this.connectRetryAt = 0
+    this.connectRetryCount = 0
     this.clients = new Map()
     this.virtualMembers = []
     this.nativeByClientID = new Map()
@@ -46,9 +54,21 @@ export class PresenceBridge {
 
     for (const [id, member] of desired) {
       if (this.clients.has(id)) continue
-      const handle = await this.gateway.connectWeb(id, member.name)
-      this.clients.set(id, handle)
-      if (this.connectDelayMs > 0) await this.sleep(this.connectDelayMs)
+      // TS3 answers repeated connection attempts with a flood ban (3329).
+      // Back off globally after a failed connect instead of retrying every tick.
+      if (this.now() < this.connectRetryAt) continue
+      try {
+        const handle = await this.gateway.connectWeb(id, member.name)
+        this.clients.set(id, handle)
+        this.connectRetryCount = 0
+        this.connectRetryAt = 0
+        if (this.connectDelayMs > 0) await this.sleep(this.connectDelayMs)
+      } catch (error) {
+        const delay = Math.min(this.connectRetryMs * (2 ** this.connectRetryCount), this.maxConnectRetryMs)
+        this.connectRetryCount++
+        this.connectRetryAt = this.now() + delay
+        throw error
+      }
     }
 
     const ownClientIds = new Set()

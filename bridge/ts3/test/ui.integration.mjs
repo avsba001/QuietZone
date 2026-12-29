@@ -311,7 +311,7 @@ try {
     const c = snapshot.members.find(item => item.name === 'TS3 C')
     const d = snapshot.members.find(item => item.name === 'TS3 D')
     return Boolean(c?.bridge && d?.bridge && c.id === virtualC.id && d.id === virtualD.id)
-  }, 30000)
+  }, 70000)
   for (const page of [adminPage, guestPage]) {
     for (const name of ['TS3 C', 'TS3 D']) {
       await expect(page.locator('.tree-member').filter({ hasText: name }).first()).toBeVisible({ timeout: 10000 })
