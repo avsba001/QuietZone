@@ -1,5 +1,14 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · TS3 可选 profile 正式服务器验收与回滚（feat/ts3-bridge，未并入 main）
+
+- 先备份正式部署到 `/opt/quietzone/backups/before-ts3-profile.lMQgJT`（目录 700；含 compose.yaml、.env、tls/、private/、data/、runtime/、check.sh、image-ids.txt、compose ps/images、证书指纹、SHA256SUMS 与在线 SQLite 一致性备份）。SQLite `integrity_check=ok`、8 张表；备份留在正式服务器，未进入仓库。
+- 正式服务器上另有独立运行的 TeamSpeak 容器占用 10011 等端口；未停止/修改它。将可选 TS3 的 query/file transfer 端口改为可配置默认 `19011/19033` 并仅绑 127.0.0.1（commit `e9ef8c4`）；实际验收改用 `11268/UDP`（11289 被占用）。CI run [52461840600](https://github.com/avsba001/QuietZone/actions/runs/52461840600)（e9ef8c4）的 7 个 job 全部成功，含 `ts3-compose`。
+- 测试镜像：用分支 linux/amd64 Go 二进制替换正式原 `sha-d289740…` app 镜像的 `/quietzone`（该查询范围无 frontend/lab 差异）；bridge 用分支源码在正式机构建 linux/amd64。临时切换为分支 compose 与测试 `.env`（新 token、测试 tag、11268/19011/19033、TLS CA）后 `docker compose --profile ts3 up -d`；第一次因 Windows docker cp 无执行位导致 lab 启动失败，改用 BuildKit `COPY --chmod=0755` 重建后成功。
+- 正式服务器实测：两个真实 QuietZone 页面（fake mic、direct:true、model off）加入并显示“P2P 直连”；四成员（Web A/B、TS3 C/D）双向可见；TS3 C/D 都收到 Web A/B 两路桥接 TS3 身份音频，两页都播放 TS3 C/D 音轨；A 本地静音 C 只影响 A 的 C 音量且 C 仍持续收到网页音频；取消静音后 A 把 C 成员音量设为 50%，B 的 C 与 A 的 D 仍≈1。`/api/bridge/members` 无令牌 401、带令牌 200；测试后成员回到 0。
+- 验收后已回滚：停止并移除 `ts3`/`ts3-bridge`，恢复备份 compose.yaml/.env（哈希与备份一致），lab 回 `sha-d289740…` 镜像，sfu/stun 未重启，独立 TS3 容器未改动；删除测试镜像、ts3-data/ts3-bridge-data 与 staging。生产 `check.sh` 退出 0（4 频道、页面/脚本/模型来源 200、证书 IP 匹配、STUN 回环通过）；当前正式部署仍为默认三服务。
+- 未验证：`container.yml` 的推送发布路径（分支 push 不触发）、人工听感与真实设备、停桥后网页 SFU/P2P 持续、TS3 原生客户端本地音量 UI、重登稳定 identity 与槽位上限。fake mic + 协议客户端不等于人工/生产常驻验收。
+
 ## 2026-12-29 · TS3 Compose 可选 profile 与 linux/amd64 bridge 镜像（feat/ts3-bridge，未并入 main）
 
 - `compose.yaml` 默认 profile 保持 lab/sfu/stun；新增 `profiles: [ts3]` 的 `ts3`（官方 TS3 3.13.9 固定 digest、host network、./ts3-data）和 `ts3-bridge`（ghcr bridge 镜像、host network、./ts3-bridge-data、只读 ./tls）。lab 通过 `QUIETZONE_BRIDGE_TOKEN: ${QZ_TS3_TOKEN:-}` 保持默认关闭；bridge 使用 `https://127.0.0.1:${WEB_PORT}`（可被 QZ_TS3_QUIETZONE_URL 覆盖），TLS CA 由入口脚本等待并信任 ./tls/cert.pem；TS3 raw query/文件传输绑定 127.0.0.1，语音 UDP 可配置 QZ_TS3_VOICE_PORT。
