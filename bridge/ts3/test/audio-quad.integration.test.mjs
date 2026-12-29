@@ -220,7 +220,7 @@ test('2 web + 2 TS3 users get independent audio tracks and per-listener mute sta
     assert.equal(webA.heard.has(virtualD), true)
     assert.equal(webB.heard.has(virtualC), true)
     assert.equal(webB.heard.has(virtualD), true)
-    assert.equal('' + bridgeClientA, '' + bridgeClientB)
+    assert.notEqual('' + bridgeClientA, '' + bridgeClientB)
     assert.ok(!ts3Heard.get(ts3C.clientID).has(ts3C.clientID))
     assert.ok(!ts3Heard.get(ts3D.clientID).has(ts3D.clientID))
 
