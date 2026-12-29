@@ -1,4 +1,11 @@
-# 验证进度 · 2026-12-28
+# 验证进度 · 2026-12-29
+
+## 2026-12-29 · TS3 方案 B 音频切片（1 网页 ↔ 1 TS3，feat/ts3-bridge，未并入 main）
+
+- 新增 `bridge/ts3/src/audio-bridge.mjs`、`audio-codec.mjs`、`livekit-token.mjs`：LiveKit observer 订阅网页音轨→Opus→对应网页成员的 TS3 client；leader TS3 client 的 `voiceData` 按 clientID 映射到虚拟成员，为每个 TS3 用户建独立 LiveKit Room/`AudioSource`，identity 为 `<虚拟ID>-0`；过滤自己的 clientID 防回声。`main.mjs` 在 LiveKit 三项环境变量齐全时启用音频并在每次 presence tick 后 sync，否则保持 presence-only。
+- 固定新依赖 `@livekit/rtc-node@1.2.4` 与 `opusscript@0.1.1`；新增 JWT 签名、48k/单声道/20ms Opus 编解码、pending web track 启动竞态修复、publisher 失败时丢该批队列等单测/修复。
+- GitHub Actions run [52441786124](https://github.com/avsba001/QuietZone/actions/runs/52441786124)（commit `bbbc583`）的 `checks`、`ts3-spike`、`ts3-presence`、`ts3-audio` 四项全部成功。`ts3-audio` 在官方 TS3 3.13.9 容器 + LiveKit 1.9.9 + 临时 QuietZone 服务上验证 1 网页↔1 TS3 双向音轨：440Hz PCM 经桥接送到 TS3 C 并解码有能量；TS3 C 的 880Hz Opus 被发布为独立 LiveKit participant，网页 Room 收到有能量 PCM。
+- 尚未验证：2 网页 + 2 TS3 同时音频、网页逐人静音/音量与 TS3 原生控制、P2P、真实设备/延迟/CPU、Compose profile 与 arm64 容器；虚拟成员仍不占 maxUsers，identity 仍按当前 session `member.id`，重登会换 TS3 身份。音频集成是 1+1 自动化烟测，不等于 HANDOFF 的四成员首轮验收通过。
 
 ## 2026-12-28 · TS3 方案 B presence 垂直切片（feat/ts3-bridge，未并入 main）
 
