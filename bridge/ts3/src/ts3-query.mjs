@@ -2,8 +2,34 @@ import {
   createChannel, deleteChannel, editChannel, listChannels, listClients, moveChannel, moveClient,
 } from '@honeybbq/teamspeak'
 import { QueryClient, tcpQuery } from '@honeybbq/teamspeak/query'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const timeout = () => AbortSignal.timeout(15_000)
+
+function pacedQuery ({ minIntervalMs = 400, retries = 2 } = {}) {
+  let nextAt = 0
+  return next => async (line, options) => {
+    for (let attempt = 0; ; attempt++) {
+      const waitMs = nextAt - Date.now()
+      if (waitMs > 0) await delay(waitMs)
+      nextAt = Date.now() + minIntervalMs
+      try {
+        return await next(line, options)
+      } catch (error) {
+        if (error?.code === 524 && attempt < retries) {
+          const match = /wait (\d+) seconds/.exec(error.extraMessage || '')
+          const wait = match ? Number(match[1]) * 1000 : null
+          if (wait && wait <= 30_000) {
+            nextAt = Date.now() + wait + 250
+            await delay(wait + 250)
+            continue
+          }
+        }
+        throw error
+      }
+    }
+  }
+}
 
 export class TeamspeakQuery {
   constructor ({ host = '127.0.0.1', port = 10011, username = 'serveradmin', password, serverId = 1 }) {
@@ -21,6 +47,7 @@ export class TeamspeakQuery {
     const client = new QueryClient({
       transport: tcpQuery({ host: this.host, port: this.port, login: { name: this.username, password: this.password } }),
       server: { id: this.serverId },
+      lineMiddleware: [pacedQuery()],
     })
     await client.connect({ signal: timeout() })
     this.client = client

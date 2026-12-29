@@ -98,7 +98,7 @@ try {
   channelMapFile = joinPath(tmpdir(), 'qz-ts3-ui-channels-' + randomUUID() + '.json')
   const bridgeEnv = { ...process.env, QUIETZONE_URL, QUIETZONE_BRIDGE_TOKEN: bridgeToken, QUIETZONE_BRIDGE_CHANNEL: '1',
     TS3_CHANNEL_MAP_FILE: channelMapFile,
-    QUIETZONE_BRIDGE_INTERVAL_MS: '500', TS3_ADDR, TS3_IDENTITY_FILE: identityFile,
+    QUIETZONE_BRIDGE_INTERVAL_MS: '1000', TS3_ADDR, TS3_IDENTITY_FILE: identityFile,
     QUIETZONE_LIVEKIT_URL: LIVEKIT_URL, LIVEKIT_API_KEY: 'testkey', LIVEKIT_API_SECRET: livekitSecret }
   function startBridge () {
     const child = spawn(process.execPath, ['bridge/ts3/src/main.mjs'], { env: bridgeEnv, stdio: 'inherit' })

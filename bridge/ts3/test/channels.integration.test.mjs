@@ -28,7 +28,7 @@ async function until (label, check, timeoutMs = 30_000) {
     } catch (error) {
       lastError = error
     }
-    await sleep(200)
+    await sleep(500)
   }
   throw new Error('timed out waiting for ' + label + (lastError ? ': ' + lastError.message : ''))
 }
@@ -71,7 +71,7 @@ test('channel tree and member channels mirror between QuietZone and TS3', { skip
         QUIETZONE_URL: QZ_URL,
         QUIETZONE_BRIDGE_TOKEN: BRIDGE_TOKEN,
         QUIETZONE_BRIDGE_CHANNEL: '1',
-        QUIETZONE_BRIDGE_INTERVAL_MS: '300',
+        QUIETZONE_BRIDGE_INTERVAL_MS: '1000',
         TS3_ADDR,
         TS3_QUERY_HOST,
         TS3_QUERY_PORT,

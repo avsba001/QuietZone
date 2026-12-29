@@ -46,6 +46,8 @@ export class PresenceBridge {
     this.channelSync = channelSync
     this.channelMap = null
     this.activeChannels = channelSync ? [] : [channelId]
+    this.channelSignature = ''
+    this.nextChannelRefreshAt = 0
     this.connectDelayMs = connectDelayMs
     this.sleep = sleep
     this.log = log
@@ -116,7 +118,14 @@ export class PresenceBridge {
   }
 
   async tickChannels (snapshot) {
-    const channelMap = await this.channelSync.syncChannels(snapshot.channels)
+    const signature = JSON.stringify(snapshot.channels.map(channel => [channel.id, channel.parent, channel.name, channel.locked]))
+    const refresh = signature !== this.channelSignature || !this.channelMap || this.now() >= this.nextChannelRefreshAt
+    let channelMap = this.channelMap
+    if (refresh) {
+      channelMap = await this.channelSync.syncChannels(snapshot.channels)
+      this.channelSignature = signature
+      this.nextChannelRefreshAt = this.now() + 10_000
+    }
     const eligible = new Map(
       snapshot.channels
         .filter(channel => !channel.locked && channelMap.has(channel.id))
