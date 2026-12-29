@@ -21,6 +21,7 @@ class FakeGateway {
     this.disconnects.push(handle.memberId)
     this.connected.delete(handle.memberId)
   }
+  uidFor (memberId) { return 'own-uid-' + memberId }
 }
 
 class FakeChannelSync {
@@ -48,9 +49,6 @@ test('multi-channel presence moves web TS3 identities and maps TS3 users back by
   const gateway = new FakeGateway()
   const channelSync = new FakeChannelSync()
   channelSync.clientList = [
-    { id: 1001, nickname: 'Web A', type: 0, channelID: 1, databaseID: 11, uid: 'own-uid-web-a' },
-    { id: 1002, nickname: 'Web B', type: 0, channelID: 2, databaseID: 12, uid: 'own-uid-web-b' },
-    { id: 105, nickname: 'Web A', type: 0, channelID: 2, databaseID: 15, uid: 'own-uid-web-a' },
     { id: 201, nickname: 'TS3 C', type: 0, channelID: 2, databaseID: 21, uid: 'uid-c' },
     { id: 202, nickname: 'TS3 D', type: 0, channelID: 7, databaseID: 22, uid: 'uid-d' },
     { id: 203, nickname: 'TS3 E', type: 0, channelID: 1, databaseID: 23, uid: 'uid-e' },
@@ -84,4 +82,28 @@ test('multi-channel presence moves web TS3 identities and maps TS3 users back by
   assert.deepEqual(gateway.disconnects.sort(), ['web-a', 'web-b'])
   assert.deepEqual(bridge.activeChannels, [1])
   assert.deepEqual(qz.posted.at(-1).map(item => item.name), ['TS3 E'])
+})
+test('bridge waits for a crashed-process TS3 ghost identity to expire before reconnecting', async () => {
+  const qz = new FakeQuietZone([{ id: 1, parent: 0, name: '挂机', locked: false }], [
+    { id: 'web-a', name: 'Web A', channel: 1, bridge: false },
+  ])
+  const gateway = new FakeGateway()
+  const channelSync = new FakeChannelSync()
+  channelSync.clientList = [
+    { id: 900, nickname: 'Web A', type: 0, channelID: 1, databaseID: 15, uid: 'own-uid-web-a' },
+    { id: 201, nickname: 'TS3 C', type: 0, channelID: 1, databaseID: 21, uid: 'uid-c' },
+  ]
+  const bridge = new PresenceBridge({ quietzone: qz, gateway, channelId: 1, channelSync, connectDelayMs: 0 })
+  let result = await bridge.tick()
+  assert.equal(gateway.connects.length, 0, 'do not attempt a clone connection while its UID is still online')
+  assert.deepEqual(result, { webMembers: 0, ts3Members: 1 })
+  assert.deepEqual(qz.posted.at(-1).map(item => item.name), ['TS3 C'], 'the ghost own identity is not published as a virtual member')
+  assert.deepEqual([...bridge.nativeByClientID.values()], [memberIdForTs3('uid-c')])
+
+  channelSync.clientList = [{ id: 201, nickname: 'TS3 C', type: 0, channelID: 1, databaseID: 21, uid: 'uid-c' }]
+  await bridge.tick() // refresh the client cache; ghost still in the old snapshot
+  assert.equal(gateway.connects.length, 0)
+  result = await bridge.tick()
+  assert.equal(gateway.connects.length, 1)
+  assert.deepEqual(result, { webMembers: 1, ts3Members: 1 })
 })

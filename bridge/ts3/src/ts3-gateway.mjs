@@ -1,4 +1,4 @@
-import { ClientType } from '@honeybbq/teamspeak'
+import { ClientType, UIDAlgorithm } from '@honeybbq/teamspeak'
 import { Client } from '@honeybbq/teamspeak/client'
 import { bridgeNickname } from './names.mjs'
 
@@ -32,6 +32,10 @@ export class TeamspeakGateway {
       get uid () { return client.uid },
     }
     return handle
+  }
+
+  uidFor (memberId) {
+    return this.identityStore.getOrCreate(memberId).uid(UIDAlgorithm.SHA1)
   }
 
   async disconnectWeb (handle) {

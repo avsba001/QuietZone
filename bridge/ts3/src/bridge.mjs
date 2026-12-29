@@ -58,6 +58,7 @@ export class PresenceBridge {
     this.connectRetryCount = 0
     this.clients = new Map()
     this.knownOwnUids = new Set()
+    this.lastTs3Clients = null
     this.virtualMembers = []
     this.nativeByClientID = new Map()
     this.afterTick = null
@@ -136,11 +137,25 @@ export class PresenceBridge {
         .filter(member => !member.bridge && eligible.has(member.channel))
         .map(member => [member.id, member]),
     )
+    const expectedOwnUids = new Map()
+    if (typeof this.gateway.uidFor === 'function') {
+      for (const id of desired.keys()) {
+        const uid = this.gateway.uidFor(id)
+        if (uid) {
+          expectedOwnUids.set(id, uid)
+          this.knownOwnUids.add(uid)
+        }
+      }
+    }
 
     for (const [id, handle] of [...this.clients]) {
       if (desired.has(id)) continue
       await this.gateway.disconnectWeb(handle)
       this.clients.delete(id)
+    }
+
+    if ([...desired.keys()].some(id => !this.clients.has(id)) && this.lastTs3Clients === null) {
+      this.lastTs3Clients = await this.channelSync.clients()
     }
 
     for (const [id, member] of desired) {
@@ -155,6 +170,14 @@ export class PresenceBridge {
         continue
       }
       if (this.now() < this.connectRetryAt) continue
+      const expectedUid = expectedOwnUids.get(id)
+      if (expectedUid && this.lastTs3Clients?.some(client =>
+        (client.type === undefined || client.type === ClientType.Voice) && client.uid === expectedUid)) {
+        // A crashed bridge process can leave a TS3 ghost client with our
+        // identity. Connecting again is rejected with 521 and repeated tries
+        // trigger a flood ban; wait for the ghost to time out first.
+        continue
+      }
       try {
         handle = await this.gateway.connectWeb(id, member.name)
         const defaultId = this.channelSync.defaultChannelID
@@ -188,6 +211,7 @@ export class PresenceBridge {
       }
     }
     const entries = await this.channelSync.clients()
+    this.lastTs3Clients = entries
     const channelByTs3 = new Map([...channelMap].map(([qzChannel, ts3Channel]) => [ts3Channel, qzChannel]))
     const virtual = virtualMembersByChannel(entries, ownClientIds, ownUids, channelByTs3)
     this.virtualMembers = virtual
