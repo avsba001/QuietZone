@@ -1,5 +1,7 @@
 # Docker Compose v2.24.4+ · Linux host network
-# Use only the default profile. The two templates are not standalone services.
+# Default profile starts lab, sfu and stun. Enable the optional TS3 extension
+# explicitly with: docker compose --profile ts3 up -d
+# The two templates are not standalone services.
 services:
   tls-true:
     profiles: [template]
@@ -38,6 +40,7 @@ services:
       RNNOISE_MODEL_URL: "${RNNOISE_MODEL_URL:-}"
       GTCRN_MODEL_URL: "${GTCRN_MODEL_URL:-}"
       DPDFNET_MODEL_URL: "${DPDFNET_MODEL_URL:-}"
+      QUIETZONE_BRIDGE_TOKEN: "${QZ_TS3_TOKEN:-}"
   stun:
     image: coturn/coturn:4.19.2-alpine
     network_mode: host
@@ -104,3 +107,36 @@ services:
           voicekey: "${QZ_SECRET:?Set QZ_SECRET}"
         room:
           max_participants: 10
+  ts3:
+    profiles: ["ts3"]
+    image: teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TS3SERVER_LICENSE: accept
+      TS3SERVER_QUERY_PROTOCOLS: raw
+      TS3SERVER_QUERY_IP: 127.0.0.1
+      TS3SERVER_FILETRANSFER_IP: 127.0.0.1
+      TS3SERVER_DEFAULT_VOICE_PORT: "${QZ_TS3_VOICE_PORT:-9987}"
+    volumes:
+      - ./ts3-data:/var/ts3server
+  ts3-bridge:
+    profiles: ["ts3"]
+    image: ghcr.io/avsba001/quietzone-ts3-bridge:${QUIETZONE_TS3_TAG:-latest}
+    network_mode: host
+    restart: unless-stopped
+    depends_on: [lab, ts3]
+    volumes:
+      - ./ts3-bridge-data:/data
+      - ./tls:/suite/tls:ro
+    environment:
+      QUIETZONE_URL: "${QZ_TS3_QUIETZONE_URL:-https://127.0.0.1:${WEB_PORT:-8444}}"
+      QUIETZONE_TLS_CA_FILE: /suite/tls/cert.pem
+      QUIETZONE_BRIDGE_TOKEN: "${QZ_TS3_TOKEN:-}"
+      QUIETZONE_BRIDGE_CHANNEL: "${QZ_TS3_CHANNEL:-1}"
+      QUIETZONE_BRIDGE_INTERVAL_MS: "${QZ_TS3_INTERVAL_MS:-1000}"
+      TS3_ADDR: "127.0.0.1:${QZ_TS3_VOICE_PORT:-9987}"
+      TS3_IDENTITY_FILE: /data/ts3-identities.json
+      QUIETZONE_LIVEKIT_URL: ws://127.0.0.1:7880
+      LIVEKIT_API_KEY: voicekey
+      LIVEKIT_API_SECRET: "${QZ_SECRET:?Set QZ_SECRET}"

@@ -13,7 +13,7 @@
 1. 确认主机、工作目录、部署权限、维护窗口。检查 Linux、Docker Engine、Compose v2.24.4+、OpenSSL、curl、端口占用、安全组及 NAT 表。缺少入站映射时说明缺项，不能用出口推定共享 NAT 的入口。禁止清空防火墙或影响 SSH。
 2. 先检查已有服务、.env、data、tls、runtime。已有实例先备份配置和原镜像摘要，停写后备份 SQLite。不要在旧数据库上同时启动新实例。
 3. 优先使用用户提供的同版本文件。确认目标版本已发布后也可下载仓库的 `compose.yaml`。自动模式需要带 QZ_PUBLIC_IP 探测能力的新版应用镜像。核对发布版本，旧镜像不支持时明确说明，不能把未验证的 latest 当作支持版本。
-4. 审查配置后仅启用默认 profile 的 lab、sfu 和 stun。不需要 Docker socket 或特权容器。主机网络下只开放实际的网页 TCP、两个媒体端口和 STUN UDP 端口（默认 3478）。7880/TCP 仅限本机。
+4. 审查配置后仅启用默认 profile 的 lab、sfu 和 stun；除非用户明确要求，不要启用 `ts3` 可选 profile。不需要 Docker socket 或特权容器。主机网络下只开放实际的网页 TCP、两个媒体端口和 STUN UDP 端口（默认 3478）。7880/TCP 仅限本机。
 
 ## 二、选择地址模式
 

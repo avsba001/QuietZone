@@ -96,3 +96,22 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           push: true
+
+      - uses: docker/metadata-action@v6
+        id: meta-ts3-bridge
+        with:
+          images: ghcr.io/avsba001/quietzone-ts3-bridge
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=branch,enable=${{ github.ref == 'refs/heads/dev' }}
+            type=sha,format=long
+            type=ref,event=tag
+      - uses: docker/build-push-action@v7
+        with:
+          context: bridge/ts3
+          file: bridge/ts3/Dockerfile
+          platforms: linux/amd64
+          tags: ${{ steps.meta-ts3-bridge.outputs.tags }}
+          labels: ${{ steps.meta-ts3-bridge.outputs.labels }}
+          push: true

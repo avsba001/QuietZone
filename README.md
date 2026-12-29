@@ -53,6 +53,24 @@ docker compose logs --tail 30 lab sfu stun
 | 127.0.0.1:7880/TCP | LiveKit 内部 API，只允许本机访问 |
 
 
+### 可选：TeamSpeak 3 双向桥接（`ts3` profile）
+
+默认 `docker compose up -d` 仍只启动 `lab`、`sfu`、`stun`，原有端口、镜像和网页通话不变。启用前请先按 [方案 B 调研与限制](docs/ts3-bridge/README.md) 确认官方 TS3 服务器许可（Unlicensed 仅限非商业、每虚拟服务器最多 32 槽）和商业使用要求。
+
+在 `.env` 追加共享令牌后显式启用 profile：
+
+```bash
+printf 'QZ_TS3_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env
+docker compose --profile ts3 pull
+docker compose --profile ts3 up -d
+docker compose --profile ts3 ps
+```
+
+- profile 额外启动官方 TeamSpeak 3 Server 和 `ghcr.io/avsba001/quietzone-ts3-bridge:${QUIETZONE_TS3_TAG:-latest}` 两个独立容器；`QZ_TS3_TOKEN` 启用 QuietZone 桥接接口并供 bridge 使用，未设置/留空时默认部署的接口保持关闭。
+- 需额外放行语音 UDP `QZ_TS3_VOICE_PORT`（默认 9987）；TS3 查询端口 10011 和文件传输 30033 只绑定 `127.0.0.1`。持久目录为 `ts3-data/`（TS3）和 `ts3-bridge-data/`（包含 TS3 identity 私钥，按密钥保护，备份时纳入）。
+- `SELF_SIGNED=true` 时 bridge 会等待并信任 `tls/cert.pem`；`SELF_SIGNED=false` 时必须同时设置 `QZ_TS3_QUIETZONE_URL=http://127.0.0.1:${WEB_PORT}`（与 `WEB_PORT` 相同），因为应用只监听本机 HTTP。可选变量：`QZ_TS3_CHANNEL`（默认 1）、`QZ_TS3_VOICE_PORT`（默认 9987）、`QZ_TS3_INTERVAL_MS`（默认 1000）、`QUIETZONE_TS3_TAG`（默认 latest）。
+- 该扩展仍在 `feat/ts3-bridge` 分支验证；bridge 镜像的 linux/amd64 构建、双端静音/音量与 P2P 烟测见 PROGRESS。当前未验真实设备听感、TS3 原生客户端本地音量 UI、停桥恢复与生产部署。`quietzone-ts3-bridge` 由 main/dev/tag 的容器工作流发布；对应 tag 未发布时 `pull` 会失败。
+
 ## 加入频道
 
 管理员和普通成员都必须填写昵称，不能只填空白字符。启用语音服务时，登录进入大厅、切换频道或被管理员移动后自动连接语音。首次使用按浏览器提示授权麦克风。静音和强制闭麦会跨频道保留。手动断开后，在当前频道可点「连接语音」重试。
@@ -98,6 +116,8 @@ docker compose logs --tail 30 lab sfu stun
 | QUIETZONE_TRUSTED_PROXIES | 仅 `SELF_SIGNED=false`，默认 `127.0.0.1` | 可信反代 IP 或 CIDR，用于解析 `X-Forwarded-For` 做频道密码限流 |
 | RNNOISE_MODEL_URL / GTCRN_MODEL_URL / DPDFNET_MODEL_URL | 可选，默认空 | 自定义模型 HTTPS 来源（同下方 CDN 说明） |
 | QUIETZONE_TAG | 默认 latest | 固定 QuietZone 镜像 tag |
+| QZ_TS3_TOKEN | 默认空；启用 `ts3` profile 时必填 | 共享令牌，映射为 lab 的 `QUIETZONE_BRIDGE_TOKEN` 和 bridge 的 `QUIETZONE_BRIDGE_TOKEN` |
+| QUIETZONE_TS3_TAG | 默认 latest | 可选 TS3 bridge 镜像 tag |
 
 `SELF_SIGNED=false` 时模板自动设置 `QUIETZONE_TRUSTED_PROXIES=127.0.0.1`（可在 `.env` 中同名覆盖）。反代必须将 /rtc、/rtc/、/api/direct、/api/events 和 /probe 连同其他路径全部转到 Go，保留原始 Host（含端口）及 WebSocket Upgrade，透传 COOP/COEP。禁止把 /rtc 直接转给 LiveKit 绕过会话校验。确保 `QUIETZONE_TRUSTED_PROXIES` 覆盖真实代理来源，否则所有用户会共用代理地址的频道密码尝试额度。自签证书只是测试便利功能，建议正式使用受信任的证书。外部 HTTPS 代理仍需要媒体端口和 STUN UDP 端口。
 

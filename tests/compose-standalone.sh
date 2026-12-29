@@ -6,14 +6,15 @@ trap 'rm -rf "$tmp"' EXIT
 cp compose.yaml "$tmp"
 cd "$tmp"
 unset COMPOSE_PROFILES WEB_PORT MEDIA_TCP_PORT MEDIA_UDP_PORT SELF_SIGNED QUIETZONE_TRUSTED_PROXIES STUN STUN_PORT
-unset RNNOISE_MODEL_URL GTCRN_MODEL_URL DPDFNET_MODEL_URL
+unset RNNOISE_MODEL_URL GTCRN_MODEL_URL DPDFNET_MODEL_URL QZ_TS3_TOKEN QZ_TS3_QUIETZONE_URL QZ_TS3_VOICE_PORT QZ_TS3_CHANNEL QUIETZONE_TS3_TAG
 export RNNOISE_MODEL_URL=https://cdn.example.com/rn.wasm GTCRN_MODEL_URL=https://cdn.example.com/gt.onnx DPDFNET_MODEL_URL=https://cdn.example.com/dp.onnx
 export PUBLIC_IP=192.0.2.10 QZ_PIN=$(openssl rand -hex 8) QZ_ADMIN=$(openssl rand -hex 16) QZ_SECRET=$(openssl rand -hex 32)
 render() {
  docker compose config --format json | node -e '
  const s=JSON.parse(require("fs").readFileSync(0)).services
  const assert=require("node:assert/strict")
- assert.deepEqual(Object.keys(s).sort(),["lab","sfu","stun"])
+ const withTs3=process.env.COMPOSE_PROFILES==="ts3"
+ assert.deepEqual(Object.keys(s).sort(),withTs3?["lab","sfu","stun","ts3","ts3-bridge"]:["lab","sfu","stun"])
  const lab=s.lab.environment, config=s.sfu.environment.LIVEKIT_CONFIG
  const stun=s.stun, stunCmd=[].concat(stun.command||[]).join(" ")
  assert.equal(stun.image,"coturn/coturn:4.19.2-alpine")
@@ -40,6 +41,31 @@ render() {
  require("child_process").execFileSync("sh",["-n"],{input:entry})
  assert.ok(entry.includes("exec /livekit-server --node-ip"))
  assert.ok(s.sfu.volumes.some(v=>v.target==="/run/quietzone" && v.read_only))
+ if(withTs3){
+ const b=s["ts3-bridge"], t=s.ts3
+ assert.equal(t.image,"teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad")
+ assert.equal(t.network_mode,"host")
+ assert.equal(t.environment.TS3SERVER_LICENSE,"accept")
+ assert.equal(t.environment.TS3SERVER_QUERY_IP,"127.0.0.1")
+ assert.equal(t.environment.TS3SERVER_FILETRANSFER_IP,"127.0.0.1")
+ assert.equal(t.environment.TS3SERVER_DEFAULT_VOICE_PORT,process.env.QZ_TS3_VOICE_PORT||"9987")
+ assert.ok(t.volumes.some(v=>v.target==="/var/ts3server"))
+ assert.equal(b.image,"ghcr.io/avsba001/quietzone-ts3-bridge:"+(process.env.QUIETZONE_TS3_TAG||"latest"))
+ assert.equal(b.network_mode,"host")
+ assert.equal(b.environment.QUIETZONE_URL,process.env.QZ_TS3_QUIETZONE_URL||"https://127.0.0.1:"+(process.env.WEB_PORT||8444))
+ assert.equal(b.environment.QUIETZONE_TLS_CA_FILE,"/suite/tls/cert.pem")
+ assert.equal(b.environment.QUIETZONE_BRIDGE_TOKEN,process.env.QZ_TS3_TOKEN)
+ assert.equal(b.environment.QUIETZONE_BRIDGE_CHANNEL,process.env.QZ_TS3_CHANNEL||"1")
+ assert.equal(b.environment.TS3_ADDR,"127.0.0.1:"+(process.env.QZ_TS3_VOICE_PORT||"9987"))
+ assert.equal(b.environment.TS3_IDENTITY_FILE,"/data/ts3-identities.json")
+ assert.equal(b.environment.QUIETZONE_LIVEKIT_URL,"ws://127.0.0.1:7880")
+ assert.equal(b.environment.LIVEKIT_API_SECRET,process.env.QZ_SECRET)
+ assert.ok(b.volumes.some(v=>v.target==="/data"))
+ assert.ok(b.volumes.some(v=>v.target==="/suite/tls" && v.read_only))
+ assert.equal(lab.QUIETZONE_BRIDGE_TOKEN,process.env.QZ_TS3_TOKEN)
+ }else{
+ assert.equal(lab.QUIETZONE_BRIDGE_TOKEN,process.env.QZ_TS3_TOKEN||"")
+ }
  '
 }
 render
@@ -60,4 +86,11 @@ export QZ_PIN=
 render
 unset QZ_PIN
 render
+export QZ_TS3_TOKEN=$(openssl rand -hex 16)
+unset QZ_TS3_QUIETZONE_URL QZ_TS3_VOICE_PORT QZ_TS3_CHANNEL QUIETZONE_TS3_TAG
+export COMPOSE_PROFILES=ts3
+render
+export QZ_TS3_QUIETZONE_URL=http://127.0.0.1:11266 QZ_TS3_VOICE_PORT=9988 QZ_TS3_CHANNEL=2 QUIETZONE_TS3_TAG=ci-tag
+render
+unset COMPOSE_PROFILES QZ_TS3_TOKEN QZ_TS3_QUIETZONE_URL QZ_TS3_VOICE_PORT QZ_TS3_CHANNEL QUIETZONE_TS3_TAG
 echo 'Standalone Compose checks passed'

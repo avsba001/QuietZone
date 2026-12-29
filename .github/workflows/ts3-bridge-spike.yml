@@ -226,3 +226,21 @@ jobs:
             echo "::error title=TS3 browser UI::$(tail -c 3000 "$log" | tr '\n' ' ' | sed 's/%/%25/g')"
           fi
           exit $code
+
+  ts3-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Validate default and optional Compose profiles
+        run: sh tests/compose-standalone.sh
+      - uses: docker/setup-buildx-action@v4
+      - name: Build bridge image for linux/amd64
+        run: docker buildx build --load --platform linux/amd64 -t ghcr.io/avsba001/quietzone-ts3-bridge:ci bridge/ts3
+      - name: Verify image architecture and native imports
+        run: |
+          test "$(docker image inspect ghcr.io/avsba001/quietzone-ts3-bridge:ci --format '{{.Os}}/{{.Architecture}}')" = "linux/amd64"
+          docker run --rm ghcr.io/avsba001/quietzone-ts3-bridge:ci node -e "Promise.all([import('@livekit/rtc-node'), import('@honeybbq/teamspeak/client'), import('opusscript')]).then(() => console.log('bridge image imports ok'))"
