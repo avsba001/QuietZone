@@ -41,9 +41,9 @@ AFK、可选端到端加密（E2EE）尚未排期。Silero VAD 和项目许可�
 
 ### 独立可选扩展 · TeamSpeak 3 双向桥接（方案 B）
 
-**已确认方案；在 `feat/ts3-bridge` 分支推进中，已落地虚拟成员登记、双向名册同步、1+1 与 2+2 双向音频烟测（含逐监听者订阅隔离）、真实 QuietZone 浏览器的 P2P 与逐人静音/音量验收，以及可选 `ts3` Compose profile 与 linux/amd64 bridge 镜像构建；并在正式服务器完成一次 profile 联合实测后回滚原配置；浏览器自动化已验证强制停桥后的 P2P 通话保持、租约清理与重启恢复（含 TS3 反洪泛退避）。默认关闭，未并入 main。** 不改变主线顺序。调研记录与首阶段架构见 [docs/ts3-bridge/README.md](docs/ts3-bridge/README.md)。计划通过 Compose 按需启用官方 TS3 Server 和桥接服务。网页用户继续登录 QuietZone，TS3 用户用原版客户端连接官方服务端，无需插件。关闭扩展时保持原有部署和端口，桥接故障不得中断网页用户之间的通话。
+**已确认方案；在 `feat/ts3-bridge` 分支推进中，已落地虚拟成员登记、双向名册同步、1+1/2+2 与逐频道音频、多频道树/成员路由（ServerQuery，公开频道同步、密码频道保守屏蔽）、真实 QuietZone 浏览器的 P2P 与逐人静音/音量验收，以及可选 `ts3` Compose profile 与 linux/amd64 bridge 镜像构建；正式服务器先备份后完成联合实测，并按用户要求保留为多频道测试部署（`ts3-channels-8a3ca49` bridge，备份 `before-ts3-channels.4uRDV9`）。浏览器自动化已验证强制停桥后的 P2P 通话保持、租约清理与重启恢复（含 TS3 反洪泛退避与 ghost identity 等待）。默认关闭，未并入 main。** 不改变主线顺序。调研记录与首阶段架构见 [docs/ts3-bridge/README.md](docs/ts3-bridge/README.md)。计划通过 Compose 按需启用官方 TS3 Server 和桥接服务。网页用户继续登录 QuietZone，TS3 用户用原版客户端连接官方服务端，无需插件。关闭扩展时保持原有部署和端口，桥接故障不得中断网页用户之间的通话。
 
-正式服务器第一次实测前已备份到 `/opt/quietzone/backups/before-ts3-profile.lMQgJT`，测试后曾恢复原配置；随后按用户要求再次备份到 `/opt/quietzone/backups/before-ts3-live.zsJ1bH` 并保留 `ts3-live-6805987` 测试部署供人工验收（含 `ts3` 与 `ts3-bridge` 容器）。回滚时使用 `before-ts3-live.zsJ1bH`。每名网页用户在 TS3 侧拥有独立身份和连接，每名 TS3 用户在 QuietZone 侧映射为独立成员和 LiveKit 参与者。保留每位发言者的独立音轨，禁止将多人混成一个机器人输出。按来源过滤已转发的音频，防止回声和重复播放。用稳定身份关联音量偏好，避免同名用户或重连后复用的临时编号导致设置串用。
+正式服务器第一次实测前已备份到 `/opt/quietzone/backups/before-ts3-profile.lMQgJT`，测试后曾恢复原配置；随后备份到 `before-ts3-live.zsJ1bH` 并保留 `ts3-live-6805987` 测试部署；最新多频道测试部署前再次备份到 `/opt/quietzone/backups/before-ts3-channels.4uRDV9`（当前 bridge `ts3-channels-8a3ca49`，`lab` 仍 `ts3-live-6805987`，`lab/sfu/stun` 未重建，仅重建 `ts3`/`ts3-bridge`）。如需回到上一版测试部署用 `before-ts3-live.zsJ1bH`；取消扩展用 `before-ts3-profile.lMQgJT`。ServerQuery 密码只存正式 `.env` 的 `QZ_TS3_QUERY_PASSWORD`，改 TS3 serveradmin 密码须同步并重启 ts3/bridge。每名网页用户在 TS3 侧拥有独立身份和连接，每名 TS3 用户在 QuietZone 侧映射为独立成员和 LiveKit 参与者。保留每位发言者的独立音轨，禁止将多人混成一个机器人输出。按来源过滤已转发的音频，防止回声和重复播放。用稳定身份关联音量偏好，避免同名用户或重连后复用的临时编号导致设置串用。
 
 **首轮验收**使用同一频道的网页用户 A、B 和 TS3 用户 C、D。
 

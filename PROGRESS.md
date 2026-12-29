@@ -1,12 +1,22 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · TS3 多频道树、成员路由、逐频道音频与正式测试实例更新（feat/ts3-bridge，未并入 main）
+
+- 新增 `src/ts3-query.mjs`（raw TCP ServerQuery：频道/成员列表、创建/编辑/移动/删除频道、移动成员）与 `src/channel-sync.mjs`（持久化 `TS3_CHANNEL_MAP_FILE`，QuietZone 频道 1 复用 TS3 默认频道；公开频道按名称/层级/顺序同步，改名/移动/创建/删除传播；锁定/密码频道不向 TS3 开放并删除镜像，解锁后重建；保留 TS3-only 频道）。
+- `PresenceBridge` 多频道：每个公开频道内网页成员独立 TS3 client，切频道用 ServerQuery 移动同一 identity；TS3 原生成员按所在频道映射；自身/ghost UID 过滤，强杀 bridge 后旧 identity 仍在线时等待 TS3 超时再重连（避免 521 too many clones 与 3329 反洪泛）。`AudioBridge` 多频道：每个活跃频道独立 LiveKit observer/leader/TS3 发布者，只在本频道房间转发，锁定/删除/切频道清理旧流。
+- 实测正式 TS3 ServerQuery 默认限流为 `10 条/3 秒`；query 适配层 400ms 命令间隔、短 524 重试；频道树仅在 QuietZone 树变化或每 10 秒刷新，其余 tick 只取一次客户端列表，避免 ServerQuery 被封禁。
+- 新增/更新单元与集成测试：`channel-sync.test.mjs`、`channel-presence.test.mjs`、`channels.integration.test.mjs`（真实 TS3 查询+临时 QZ 的创建/移动/改名/删除、密码锁定/解锁、网页切频道、TS3 移动、TS3-only 频道）、`audio-channels.integration.test.mjs`（A+C 在频道 1、B+D 在频道 2，各端只收本频道音频）。现有 1+1/2+2/UI 测试与 Compose 断言同步扩展。CI run [52475965178](https://github.com/avsba001/QuietZone/actions/runs/52475965178)（commit `8a3ca49`）9 个 job 全部成功。
+- 正式测试实例更新前备份到 `/opt/quietzone/backups/before-ts3-channels.4uRDV9`（先停 `ts3`/`ts3-bridge`；compose/.env/tls/private/data/runtime/ts3-data/ts3-bridge-data + SHA256SUMS 全量校验通过、SQLite integrity ok 8 表）；保留 `before-ts3-live.zsJ1bH` 与 `before-ts3-profile.lMQgJT`。在正式机构建 `ghcr.io/avsba001/quietzone-ts3-bridge:ts3-channels-8a3ca49`（linux/amd64，389MB）并冒烟导入成功；`compose.yaml` 更新为分支版本，`.env` 增加与现有 serveradmin 匹配的 `QZ_TS3_QUERY_PASSWORD` 并把 `QUIETZONE_TS3_TAG` 设为新 tag。`lab` 仍为 `ts3-live-6805987`，`lab/sfu/stun` 容器 ID 未变；仅重建 `ts3` 与 `ts3-bridge`。
+- 部署后冒烟：五服务 running；bridge 启动日志正常、无错误；ServerQuery 登录成功；QuietZone 4 个公开频道与 TS3 4 个频道名称/父子关系完全一致、频道映射 4 项；未授权 `/api/bridge/members` 401；`check.sh` 退出 0（4 频道、页面/脚本/模型 200、证书、STUN 回环）。当前成员 0，保留给用户人工测试。
+- 未验证/限制：TS3 原生客户端本地音量 UI、真实设备听感/延迟/CPU；正常 SIGTERM 停桥、TS3 Server 重启/不可用、LiveKit 断连、token 轮换、多实例；`maxUsers`/TS3 槽位预算；锁定频道不在 TS3 展示；`container.yml` 发布路径未实跑。ServerQuery 口令只存正式 `.env`，若改 TS3 serveradmin 密码须同步 `.env` 并重启 ts3/bridge。
+
 ## 2026-12-29 · TS3 正式服务器常驻测试部署（feat/ts3-bridge，未并入 main）
 
 - 用户要求保留正式服务器供其测试：部署前再次完整备份到 `/opt/quietzone/backups/before-ts3-live.zsJ1bH`（含 compose/.env/tls/data/SQLite 一致备份/哈希，SQLite 校验 ok）；保留第一次回滚备份 `before-ts3-profile.lMQgJT`。
 - 以当前分支 `6805987` 构建 `ts3-live-6805987` app（原镜像替换为分支 linux/amd64 二进制）与 bridge（分支源码 + 修复反洪泛退避）镜像，写入新 `QZ_TS3_TOKEN`、测试 tag、`QZ_TS3_VOICE_PORT=11268`、`QZ_TS3_QUERY_PORT=19011`、`QZ_TS3_FILETRANSFER_PORT=19033`，执行 `docker compose --profile ts3 up -d`。
 - 部署后：五服务 running；`/api/tree` voice=true、4 频道、成员 0；桥接接口无令牌 401/带令牌 200；`11268/UDP` 监听、`19011/19033` 仅 127.0.0.1；bridge 日志 `TS3 bridge started for channel 1 (presence + audio)`。
 - 部署后再次执行生产自动化验收（fake mic + 协议 TS3 客户端，真实正式环境）：P2P 直连、四成员双向可见、TS3 C/D 收到两路网页音频、两页播放 TS3 C/D 音轨、本地静音/50% 成员音量只影响 Web A 的 TS3 C，全部通过；测试会话清理后成员回到 0。
-- **当前正式环境处于测试部署状态**（`quietzone-ts3-bridge` 等测试容器运行，测试镜像 tag `ts3-live-6805987`），等待用户真实浏览器/TS3 客户端/真实设备人工验收。不要将当前测试实例当作已通过人工验收或已发布版本；若停止测试须用 `before-ts3-live.zsJ1bH` 回滚并清理测试容器/数据目录/镜像。`main` 仍未合并，`container.yml` 发布路径仍未实跑。
+- 截至该段记录时正式环境为 `ts3-live-6805987` 测试部署等待人工验收；随后已按最新一节更新为多频道测试实例（新备份 `before-ts3-channels.4uRDV9`）。不要将测试实例当作已通过人工验收或已发布版本。`main` 仍未合并，`container.yml` 发布路径仍未实跑。
 
 ## 2026-12-29 · TS3 停桥故障隔离与反洪泛退避（feat/ts3-bridge，未并入 main）
 

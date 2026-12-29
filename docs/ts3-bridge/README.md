@@ -1,6 +1,6 @@
 # TeamSpeak 3 双向桥接（方案 B）· 分支调研与首阶段方案
 
-> **状态（2026-12-29）**：仅在 `feat/ts3-bridge` 分支推进，未并入 `main`；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence 垂直切片、1+1 与 2+2 双向音频自动化烟测，以及真实浏览器的逐人静音/音量与 P2P 验收。Compose `ts3` 可选 profile、bridge Dockerfile 和 linux/amd64 镜像构建已加入，并在正式服务器完成联合实测与自动化验收，现已按用户要求保留为常驻测试部署（备份 `/opt/quietzone/backups/before-ts3-live.zsJ1bH`）；浏览器自动化已覆盖强制停桥后的 P2P 通话保持、租约清理、重启恢复与反洪泛退避。TS3 原生客户端本地音量、真实设备听感/延迟与更完整的故障矩阵尚未完成。
+> **状态（2026-12-29）**：仅在 `feat/ts3-bridge` 分支推进，未并入 `main`；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence、1+1/2+2 与每频道音频隔离、真实浏览器逐人静音/音量与 P2P 验收，以及多频道树/成员路由（名称、层级、移动、删除、密码频道保守屏蔽）。Compose `ts3` 可选 profile、bridge Dockerfile 和 linux/amd64 镜像构建已加入，并按用户要求保留为正式服务器常驻测试部署（当前 bridge 镜像 `ts3-channels-8a3ca49`，本轮备份 `/opt/quietzone/backups/before-ts3-channels.4uRDV9`）。正常 SIGTERM 停桥、TS3/LiveKit 故障矩阵、TS3 原生客户端本地音量 UI、真实设备听感/延迟与发布路径尚未完成。
 
 ## 已确认的目标
 
@@ -43,7 +43,7 @@
 - **Node 桥接控制面**（`bridge/ts3`）：轮询 `/api/tree`，给配置的 QuietZone 频道内每名非 bridge 成员建立一个独立 TS3 client（identity 用 `TS3_IDENTITY_FILE` 持久化，0600）；从第一个 client 的 `view.clientsIn(channelID)` 读取原生 TS3 成员，排除自己的 clientID，再以 UID/DBID 的 SHA-256 前缀生成稳定 `ts3<32hex>` ID 并登记回 QuietZone。每次 tick 重登记完整快照作为心跳；web 成员离开/停桥会断开对应 TS3 client 并清掉虚拟成员。
 - 环境变量：`QUIETZONE_BRIDGE_TOKEN`（服务端与 bridge 共用，必须）、`QUIETZONE_BRIDGE_CHANNEL`（bridge 的 QuietZone 频道，正整数）、`QUIETZONE_URL`、`TS3_ADDR`、`TS3_SERVER_PASSWORD`、`TS3_DEFAULT_CHANNEL`、`TS3_IDENTITY_FILE`、`QUIETZONE_BRIDGE_INTERVAL_MS`。仅服务端环境变量需要配在 Go 进程，其余在 bridge 进程。
 - **验证**：Go `bridge_test.go` 5 个测试覆盖令牌、404 禁用、快照替换、校验、租约、与 session ID 冲突；Node 单元测试覆盖 ID/昵称、QuietZone HTTP 接口、同频道/忽略 bridge 成员/逐 tick 幂等与 stop 清理。GitHub Actions run 52317691152（commit `c47aa94`，`ts3-bridge-spike.yml`）的 `checks`、`ts3-spike`、`ts3-presence` 全部通过；`ts3-presence` 在真实官方 TS3 3.13.9 与临时 QuietZone 服务上加入 Web A/Web B、TS3 C/D，断言两端四个独立成员，C 断开、B 离开、bridge stop 后双方都清理，无重复。
-- **presence 切片留下的限制**：虚拟成员不占 `maxUsers` 名额；identity 以当前网页会话 `member.id` 为键，网页重登会得到新的 TS3 身份（尚未按稳定偏好 ID 持久化）；虚拟成员仅通过快照进入成员列表，尚未添加 UI 标识或设置入口；尚未配置 TS3 槽位预算、权限检查或 Compose profile；presence 同步为 1 秒轮询，重启/重连时按下一次 tick 收敛。
+- **presence 切片留下的限制**：虚拟成员不占 `maxUsers` 名额；identity 以当前网页会话 `member.id` 为键，网页重登会得到新的 TS3 身份（尚未按稳定偏好 ID 持久化）；虚拟成员仅通过快照进入成员列表，尚未添加 UI 标识或设置入口；尚未配置 TS3 槽位预算与权限检查；presence 同步为 1 秒轮询。Compose profile、多频道同步与逐频道音频已在后续补齐。
 
 ## 已落地：音频切片（1+1 与 2+2）
 
@@ -81,7 +81,7 @@
 ### Compose 可选 profile 与 linux/amd64 镜像（2026-12-29）
 
 - `compose.yaml` 默认 profile 仍是 `lab`、`sfu`、`stun` 三服务。新增 `profiles: [ts3]` 的 `ts3`（官方 `teamspeak:3.13.9` 固定 digest、主机网络、数据卷 `./ts3-data:/var/ts3server`）与 `ts3-bridge`（`ghcr.io/avsba001/quietzone-ts3-bridge:${QUIETZONE_TS3_TAG:-latest}`、`network_mode: host`、数据卷 `/data`、只读挂载 `./tls:/suite/tls`）。**只有 `docker compose --profile ts3 up -d` 才启动这两个服务。**
-- `lab` 新增 `QUIETZONE_BRIDGE_TOKEN: ${QZ_TS3_TOKEN:-}`；未设置时默认部署的 `/api/bridge/members` 仍关闭。bridge 环境变量：`QZ_TS3_TOKEN`、`QZ_TS3_QUIETZONE_URL`（未设则由 `WEB_PORT` 组成回环 HTTPS URL）、`QZ_TS3_CHANNEL`、`QZ_TS3_VOICE_PORT`、`QZ_TS3_QUERY_PORT`（默认 19011）、`QZ_TS3_FILETRANSFER_PORT`（默认 19033）、`QZ_TS3_INTERVAL_MS`、`QUIETZONE_TS3_TAG`。TS3 语音 UDP 端口可放行；raw ServerQuery 与文件传输监听地址绑 `127.0.0.1`，使用非标准本地端口以避免与宿主已有 TS3/ServerQuery 冲突（共享宿主发现的真实冲突，见下）；商业/非商业许可限制仍适用。
+- `lab` 新增 `QUIETZONE_BRIDGE_TOKEN: ${QZ_TS3_TOKEN:-}`；未设置时默认部署的 `/api/bridge/members` 仍关闭。bridge 环境变量：`QZ_TS3_TOKEN`、`QZ_TS3_QUIETZONE_URL`（未设则由 `WEB_PORT` 组成回环 HTTPS URL）、`QZ_TS3_VOICE_PORT`、`QZ_TS3_QUERY_PORT`（默认 19011）、`QZ_TS3_QUERY_PASSWORD`（默认回退 `QZ_SECRET`；复用已有 TS3 数据时须与现有 serveradmin 密码一致）、`QZ_TS3_FILETRANSFER_PORT`（默认 19033）、`QZ_TS3_INTERVAL_MS`、`QUIETZONE_TS3_TAG`；`QZ_TS3_CHANNEL` 仅为旧单频道路径保留，多频道镜像不再用它限制同步范围。TS3 语音 UDP 端口可放行；raw ServerQuery 与文件传输监听地址绑 `127.0.0.1`，使用非标准本地端口以避免与宿主已有 TS3/ServerQuery 冲突（共享宿主发现的真实冲突，见下）；商业/非商业许可限制仍适用。
 - `bridge/ts3/Dockerfile` 基于 `node:22-bookworm-slim`，只拷贝生产依赖与 `src`；`docker-entrypoint.sh` 在 HTTPS 模式下等待并信任 `QUIETZONE_TLS_CA_FILE`（由 compose 指向 `./tls/cert.pem`），不关闭 TLS 验证。bridge 以容器 root 运行、无公开新端口（host network 的 TS3 语音/桥接内部访问除外），/data 持久化 identity。
 - `tests/compose-standalone.sh` 默认/可选 profile 配置断言覆盖镜像、主机网络、卷、环境变量、TLS CA 路径和令牌；`tests/check.sh` 原本就会调用它。分支 CI 的 `ts3-compose` job 执行该脚本，并通过 `docker buildx build --platform linux/amd64` 构建 bridge 镜像，在容器内确认 OS/架构为 linux/amd64 且 `@livekit/rtc-node`、`@honeybbq/teamspeak/client`、`opusscript` 可导入。
 - `.github/workflows/container.yml` 的 publish job 已追加 `quietzone-ts3-bridge` 的 linux/amd64 构建与 GHCR 推送步骤（main→latest、dev→dev、tag→同名及 sha）。该 workflow 不会由分支 push 触发，因此**发布步骤尚未实跑**；需合并后验证。
@@ -94,11 +94,22 @@
 - 测试镜像：将分支 Go linux/amd64 二进制替换进正式原有 `sha-d289740…` app 镜像的 `/quietzone`（该查询范围内无 frontend/lab 差异，保持原前端资产）；bridge 用分支源码在正式机构建 linux/amd64 镜像。临时切换为分支 `compose.yaml` 与含测试 tag、新 `QZ_TS3_TOKEN`、TLS CA 和上述端口的临时 `.env`，执行 `docker compose --profile ts3 up -d`。
 - 正式服务器实测结果：两个真实 QuietZone 页面（fake mic、`direct:true`、`model:'off'`）加入并显示“P2P 直连”；四名成员（Web A/B + TS3 C/D）双向可见；TS3 C/D 都收到来自 Web A/B 两路桥接 TS3 身份的音频，两页都播放 TS3 C/D 音轨；Web A 本地静音 TS3 C 只让其本页 C 音量为 0，B 的 C 与 A 的 D 仍>0，且 TS3 C 继续收到网页音频；取消静音后 Web A 把 C 成员音量设为 50%，仅 A 的 C 音轨≈0.5，B 的 C 与 A 的 D 仍≈1。`/api/bridge/members` 无令牌 401、带令牌 200；测试会话清理后成员为 0。
 - 第一次验收后曾按安全流程回滚并验证 `check.sh`；随后用户要求保留测试部署供其亲自测试：正式服务器再次完整备份到 `/opt/quietzone/backups/before-ts3-live.zsJ1bH`（内容与校验同上），并以 commit `6805987` 重新构建 `ts3-live-6805987` app/bridge 镜像、写入新 token 后启动 `docker compose --profile ts3 up -d`。
-- **当前正式服务器状态（2026-12-29）**：`lab`、`sfu`、`stun`、`ts3`、`ts3-bridge` 五服务运行，使用 `ts3-live-6805987` 测试镜像；`11268/UDP` 为 TS3 语音，`19011/19033` 为仅本机查询/文件端口；独立 TS3 容器未改动。新部署再次通过生产自动化验收（四成员、P2P 直连、双向音频、逐人静音/音量、无令牌 401/有令牌 200），测试成员清理为 0。
+- **正式服务器历史状态（2026-12-29 早先）**：`lab`、`sfu`、`stun`、`ts3`、`ts3-bridge` 五服务运行，使用 `ts3-live-6805987` 测试镜像；该版本随后在“多频道树、成员路由与每频道音频”一节中更新为 `ts3-channels-8a3ca49` 的 bridge，`lab` 仍保持 `ts3-live-6805987`。
 - 回滚方式：若用户要求停止测试，使用 `/opt/quietzone/backups/before-ts3-live.zsJ1bH` 恢复 `compose.yaml`/`.env`，停止移除 `ts3`/`ts3-bridge` 并 `docker compose up -d` 回到默认三服务，同时清理 `ts3-data/`、`ts3-bridge-data/` 与测试镜像。`container.yml` 的发布推送路径仍未实跑（分支 push 不触发）。
-- 边界：本次验证使用 fake microphone 与协议 TS3 客户端，未做人工听感/真实设备延迟，未验证停桥后网页通话持续、TS3 原生客户端本地音量 UI、跨重登稳定 identity 与槽位上限；不能据此宣称生产常驻该扩展。
+- 边界：自动化验证使用 fake microphone 与协议 TS3 客户端，未做人工听感/真实设备延迟，未验证 TS3 原生客户端本地音量 UI、跨重登稳定 identity 与槽位上限；停桥（SIGKILL）后的网页通话持续与重启恢复已在后续 CI 验证，正常 SIGTERM/TS3 重启等仍在待办；不能据此宣称生产常驻该扩展。
 
-## 首阶段架构（后续待做：停桥恢复/真实设备/发布）
+### 多频道树、成员路由与每频道音频（2026-12-29）
+
+- **ServerQuery 适配层**（`bridge/ts3/src/ts3-query.mjs`）：以 `serveradmin` raw TCP 登录（环境变量 `TS3_QUERY_HOST/PORT/USER/PASSWORD`），暴露频道/客户端列表及频道创建、编辑、移动、删除和成员移动。实测正式 TS3 默认 ServerQuery 限流为 `10 条 / 3 秒`；适配层加 400ms 命令间隔、短 524 重试，`PresenceBridge` 的频道树只在 QuietZone 树变化或每 10 秒刷新，其余 tick 只取一次客户端列表。
+- **频道树同步**（`bridge/ts3/src/channel-sync.mjs`）：持久化 `TS3_CHANNEL_MAP_FILE`（0600）；QuietZone 频道 1 复用 TS3 默认频道，其余公开频道按名称/父子层级/顺序创建或复用同名 TS3 频道，并同步改名、移动、创建、删除；不删除 TS3-only 频道。**锁定/密码频道不向 TS3 开放**：锁定时删除其 TS3 镜像，解锁后再重建；不向 TS3 客户端暴露密码。每次同步最多 10 秒缓存，QuietZone 树变化立即触发。
+- **成员路由**：`PresenceBridge` 为所有公开频道中的网页成员各建独立 TS3 客户端，网页切换 QuietZone 频道时用 ServerQuery 移动其现有 TS3 identity；TS3 原生成员按所在 TS3 频道映射回对应 QuietZone 频道，未映射 TS3 频道中的用户忽略。通过 UID/已知自身 UID 过滤桥接自己的 ghost 身份；桥进程被强杀后，若旧 identity 仍在线（521 too many clones），等它超时消失后再连接，避免触发 3329 反洪泛封禁。
+- **每频道音频**：`AudioBridge` 为每个活跃 QuietZone 频道建立独立 LiveKit observer（房间 `quietzone-<频道>`），每频道一个 leader TS3 客户端监听原生语音；TS3 用户发布到其当前频道房间，网页用户只订阅本频道房间。频道被删除/锁定或成员换频道时关闭旧流/旧 publisher；非本频道音频不转发。
+- **测试**：`channel-sync.test.mjs`（映射持久化/改名/移动/删除/锁定/保留 TS3-only），`channel-presence.test.mjs`（多频道成员切换、锁定清理、ghost 等待），`channels.integration.test.mjs`（真实 TS3 query/临时 QuietZone 服务的创建、移动、改名、删除、密码锁定/解锁、网页切换频道、TS3 移动、未映射 TS3 频道、TS3-only 保留），`audio-channels.integration.test.mjs`（Web A/TS3 C 在频道 1、Web B/TS3 D 在频道 2；各 TS3 用户只听到本频道网页成员，各网页房间只收到本频道 TS3 音轨）。
+- **CI**：GitHub Actions run [52475965178](https://github.com/avsba001/QuietZone/actions/runs/52475965178)（commit `8a3ca49`）的 9 个 job 全部成功（`checks`、`ts3-spike`、`ts3-presence`、3 个 `ts3-audio` 矩阵、`ts3-ui`、`ts3-compose`、`ts3-channels`）。`ts3-ui` 同时验证强杀 bridge 后 Web A/B 的 P2P 音频继续、虚拟成员按 15 秒租约消失、重启后 ghost 过期并恢复。
+- **正式测试部署更新（2026-12-29）**：在正式服务器先备份到 `/opt/quietzone/backups/before-ts3-channels.4uRDV9`（停 `ts3`/`ts3-bridge` 后复制 compose/.env/tls/private/data/runtime/ts3-data/ts3-bridge-data、`SHA256SUMS` 全部校验通过、SQLite `integrity_check=ok`、8 表），然后仅重建 `ts3` 与 `ts3-bridge`（`lab`/`sfu`/`stun` 容器 ID 未变），bridge 使用 `ts3-channels-8a3ca49` linux/amd64 镜像，`.env` 增加与现有 serveradmin 一致的 `QZ_TS3_QUERY_PASSWORD`。冒烟结果：QuietZone 的 4 个公开频道与 TS3 的 4 个频道名称/父子关系完全一致、频道映射 4 项、默认频道正确；ServerQuery 登录成功；未授权 `/api/bridge/members` 返回 401；bridge 日志无错误；生产 `check.sh` 通过（4 频道、页面/脚本/模型 200、证书、STUN 回环）。
+- **边界/未完成**：ServerQuery 口令保存在正式服务器 `.env`（不进入仓库）；若在 TS3 侧修改 serveradmin 密码，必须同步更新 `QZ_TS3_QUERY_PASSWORD`。锁定频道不会出现在 TS3；已有同名 TS3 频道会被复用并随 QuietZone 改名/移动；密码频道解锁后才会创建。尚未验证 TS3 原生客户端本地音量 UI、真实设备听感/延迟/CPU、正常 SIGTERM 停桥、TS3 Server 重启/不可用、LiveKit 断连、token/密码轮换、多实例、virtual 成员计入 `maxUsers`/槽位预算与 `container.yml` 发布路径。
+
+## 首阶段架构（后续待做：TS3/设备验收/发布）
 
 ```
 网页 A/B ──LiveKit 房间── QuietZone Go 服务（成员/静音/权限/状态）
@@ -118,12 +129,12 @@
 - **身份映射**：网页用户 → 一个导出的 TS3 identity（私钥保存在服务端持久存储，不进入仓库或日志）；TS3 用户 → 以 TS3 UID/server group 稳定标识映射到 QuietZone 合成成员 ID，不使用会变化的 clientID 或仅昵称。网页成员到 TS3 client 的连接、TS3 用户到 LiveKit participant 的连接都必须一对一并分别发布/订阅，**不能混音**。
 - **音频方向**：网页→TS3：bridge 从 LiveKit 订阅每名网页用户的音频，经对应 TS3 身份发送；不发送回该用户。TS3→网页：bridge 的 leader TS3 client 监听 `voiceData` 按 clientID 区分各 TS3 用户，为每人建立独立 LiveKit participant 并发布；网页现有本地静音/成员音量按稳定成员 ID 生效。发送者本人和自己的音频永不被桥接回来，防止回声。
 - **网页 P2P**：网页客户端即使两个网页成员之间走 P2P，仍会把处理后的麦克风轨发布到 LiveKit；P2P 只暂停相应 peer 的 SFU 订阅。已通过 `ts3-ui` 验证：页面显示“P2P 直连”时，桥接仍收到网页音轨并送到 TS3，TS3 音轨也仍在两个网页中播放。
-- **权限/频道**：首轮只映射一个 QuietZone 频道 ↔ 一个 TS3 频道；未确认双方入房权限前不转发。之后才扩到频道树、频道密码、管理员移动和文字消息。初始原型不改变现有语音采样率或上游模型策略。
+- **权限/频道**：当前已按公开 QuietZone 频道同步名称/层级/顺序并路由成员；锁定/密码频道不向 TS3 开放，解锁后才镜像重建。管理员移动和文字消息尚未跨系统同步；初始原型不改变现有语音采样率或上游模型策略。
 - **首轮测试矩阵**：A/B 网页 + C/D TS3，同一频道；各自独立音轨、双方能区分四人、A 静音 C 不影响 B/D、C 在 TS3 静音 B 不影响 A/D、双向无回声/不重复、停 bridge 后 A/B 仍可 SFU/P2P 通话。然后测断线重连不重复、TS3 槽位上限、AFK/forced mute、桥接与管理命令失败不影响主服务。
 
 ## 下一步（按依赖顺序）
 
-1. **用户人工验收（当前阶段）**：正式服务器测试实例已就绪，等待用户用真实浏览器页面、原版 TS3 客户端和真实麦克风/耳机确认本地静音/逐人音量独立、听感、延迟与音质；确认后收集问题或按备份回滚。
+1. **用户人工验收（当前阶段）**：正式服务器测试实例已更新多频道树/成员同步/逐频道音频，等待用户用真实浏览器页面、原版 TS3 客户端和真实麦克风/耳机确认频道显示与移动、本地静音/逐人音量独立、听感、延迟与音质；发现问题按 `/opt/quietzone/backups/before-ts3-channels.4uRDV9` 回滚。
 2. **补齐故障矩阵**：验证正常 `SIGTERM` 停桥、TS3 Server 重启/不可用、LiveKit 断连、token 轮换、多实例并发；修复快速重连/退避后可在正式环境复测一次；验证停桥期间网页通话始终可用。
 3. **稳定身份与状态**：当前 identity 是当前网页会话 `member.id`，重登会换 TS3 身份；需要可信 bridge 专用状态或稳定客户标识，再持久化 identity、偏好、断线重连和清理策略。
 4. **生命周期与权限**：验证 bridge 停止/重启、会话过期、强制闭麦、成员移动、心跳/租约竞争、publisher 重连和队列上限；配置 TS3 槽位/`maxUsers` 与权限检查；合并前验证 `container.yml` 的镜像发布与拉取。

@@ -72,11 +72,13 @@ docker compose logs --tail 30 lab sfu stun
 
 ## 可选：TeamSpeak 3 扩展（`ts3` profile）
 
-默认 `docker compose up -d` 不启动扩展。确认官方 TS3 Server 许可后，在 `.env` 追加 `QZ_TS3_TOKEN=$(openssl rand -hex 32)`，执行 `docker compose --profile ts3 pull && docker compose --profile ts3 up -d`。会新增官方 TS3 Server 与独立 bridge 容器；语音 UDP 端口 `QZ_TS3_VOICE_PORT`（默认 9987）需在防火墙放行，查询端口 `QZ_TS3_QUERY_PORT`（默认 19011）/文件端口 `QZ_TS3_FILETRANSFER_PORT`（默认 19033）只监听 127.0.0.1。持久目录为 `ts3-data/` 和 `ts3-bridge-data/`。
+默认 `docker compose up -d` 不启动扩展。确认官方 TS3 Server 许可后，在 `.env` 追加 `QZ_TS3_TOKEN=$(openssl rand -hex 32)`（以及 `QZ_TS3_QUERY_PASSWORD`，见下），执行 `docker compose --profile ts3 pull && docker compose --profile ts3 up -d`。会新增官方 TS3 Server 与独立 bridge 容器；语音 UDP 端口 `QZ_TS3_VOICE_PORT`（默认 9987）需在防火墙放行，查询端口 `QZ_TS3_QUERY_PORT`（默认 19011）/文件端口 `QZ_TS3_FILETRANSFER_PORT`（默认 19033）只监听 127.0.0.1。持久目录为 `ts3-data/` 和 `ts3-bridge-data/`。bridge 会同步 QuietZone 的公开频道树/成员所在频道；锁定或密码频道不向 TS3 开放，解锁后才镜像重建，已有同名公开频道会被复用，TS3-only 频道保留。
 
-- 自签模式使用 `tls/cert.pem`；`SELF_SIGNED=false` 时设置 `QZ_TS3_QUIETZONE_URL=http://127.0.0.1:${WEB_PORT}`。`QZ_TS3_CHANNEL` 选择映射的 QuietZone 频道。
+- 自签模式使用 `tls/cert.pem`；`SELF_SIGNED=false` 时设置 `QZ_TS3_QUIETZONE_URL=http://127.0.0.1:${WEB_PORT}`。ServerQuery 使用 `serveradmin` 账号：在 `.env` 设置 `QZ_TS3_QUERY_PASSWORD`（不设回退 `QZ_SECRET`；复用已有 TS3 数据时必须与当前 serveradmin 密码一致）。修改 TS3 的 serveradmin 密码时需同步更新此变量并重启 `ts3`、`ts3-bridge`。`QZ_TS3_CHANNEL` 仅为旧单频道模式保留。
 - 不要在没有 `QZ_TS3_TOKEN` 的情况下启用 profile；bridge 会因配置缺失退出。可单独执行 `docker compose --profile ts3 logs --tail 100 ts3-bridge` 排查。`quietzone-ts3-bridge` 镜像由 main/dev/tag 的容器工作流发布，使用前确认目标 tag 已发布。
 - 取消扩展时移除 profile 参数并用默认 `docker compose up -d` 启动；保留 `ts3-data/`、`ts3-bridge-data/` 以便日后恢复。备份时连同这两个目录、`.env`、`compose.yaml`、`data/`、`tls/` 一起保存。
+
+## 3. 可选 Nginx 反代
 
 仅在 SELF_SIGNED=false 时使用。域名解析至服务器，替换下面的域名、证书路径及后端端口。适用于 Nginx 直接接收客户端连接且与应用共享宿主机网络。独立桥接容器中的 127.0.0.1 不指向宿主机。
 
