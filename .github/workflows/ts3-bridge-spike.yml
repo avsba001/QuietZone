@@ -163,7 +163,7 @@ jobs:
         run: |
           log="$RUNNER_TEMP/audio-test.log"
           set +e
-          node --test bridge/ts3/test/audio.integration.test.mjs > "$log" 2>&1
+          node --test bridge/ts3/test/audio.integration.test.mjs bridge/ts3/test/audio-quad.integration.test.mjs > "$log" 2>&1
           code=$?
           cat "$log"
           if [ $code -ne 0 ]; then
