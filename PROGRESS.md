@@ -1,5 +1,12 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · TS3 停桥故障隔离与反洪泛退避（feat/ts3-bridge，未并入 main）
+
+- `bridge/ts3/test/ui.integration.mjs` 扩展：页面增加 5 秒会话心跳与 RTCPeerConnection 跟踪；SIGKILL bridge 后要求 Web A/B 保持“已连接语音”、P2P 音频包在停桥后及 15 秒租约到期后持续增长；虚拟成员到期后从 `/api/tree` 与两页成员列表消失；重启 bridge 后要求 stable virtual ID、TS3 视角每个网页身份唯一、浏览器音轨恢复和 TS3 C/D 重新收到两路网页音频。
+- 首次运行发现重启后 TS3 返回 3329 反洪泛封禁，每秒重试会延长封禁。修复（commit `6e98e75`）：`PresenceBridge` 全局指数退避（8s 起、上限 60s、成功后复位），失败连接释放 Client socket；`bridge.test.mjs` 新增退避/到期重试/成功复位单测。
+- GitHub Actions run [52467754615](https://github.com/avsba001/QuietZone/actions/runs/52467754615)（commit `6e98e75`）7 个 job 全部成功，`ts3-ui` 约 140 秒。
+- 尚未覆盖：正常 SIGTERM 停桥、TS3 Server/LiveKit 故障、token 轮换、多实例、修复后的正式服务器复测；浏览器测试使用 fake mic 与协议客户端，非人工听感。
+
 ## 2026-12-29 · TS3 可选 profile 正式服务器验收与回滚（feat/ts3-bridge，未并入 main）
 
 - 先备份正式部署到 `/opt/quietzone/backups/before-ts3-profile.lMQgJT`（目录 700；含 compose.yaml、.env、tls/、private/、data/、runtime/、check.sh、image-ids.txt、compose ps/images、证书指纹、SHA256SUMS 与在线 SQLite 一致性备份）。SQLite `integrity_check=ok`、8 张表；备份留在正式服务器，未进入仓库。

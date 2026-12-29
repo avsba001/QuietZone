@@ -1,6 +1,6 @@
 # TeamSpeak 3 双向桥接（方案 B）· 分支调研与首阶段方案
 
-> **状态（2026-12-29）**：仅在 `feat/ts3-bridge` 分支推进，未并入 `main`；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence 垂直切片、1+1 与 2+2 双向音频自动化烟测，以及真实浏览器的逐人静音/音量与 P2P 验收。Compose `ts3` 可选 profile、bridge Dockerfile 和 linux/amd64 镜像构建已加入，并在正式服务器完成一次联合实测后回滚原配置。TS3 原生客户端本地音量、真实设备听感/延迟与停桥恢复尚未完成。
+> **状态（2026-12-29）**：仅在 `feat/ts3-bridge` 分支推进，未并入 `main`；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence 垂直切片、1+1 与 2+2 双向音频自动化烟测，以及真实浏览器的逐人静音/音量与 P2P 验收。Compose `ts3` 可选 profile、bridge Dockerfile 和 linux/amd64 镜像构建已加入，并在正式服务器完成一次联合实测后回滚原配置；浏览器自动化已覆盖强制停桥后的 P2P 通话保持、租约清理、重启恢复与反洪泛退避。TS3 原生客户端本地音量、真实设备听感/延迟与更完整的故障矩阵尚未完成。
 
 ## 已确认的目标
 
@@ -70,6 +70,14 @@
 - GitHub Actions run [52448577441](https://github.com/avsba001/QuietZone/actions/runs/52448577441)（commit `c2fef67`）的 6 个 job（含 `ts3-ui`）全部成功。该测试验证浏览器播放元素与音量状态，不是人工耳机听感；TS3 原生客户端本地音量 UI、停桥恢复、真实设备延迟/CPU 仍未验收。
 
 
+
+### 停桥故障隔离与反洪泛恢复（2026-12-29）
+
+- `bridge/ts3/test/ui.integration.mjs` 扩展了故障场景：页面保持 5 秒会话心跳并统计 P2P `inbound-rtp` 音频包；对 bridge 发送 `SIGKILL`，要求 Web A/B 的页脚仍为“已连接语音”、P2P 音频包在停桥后和租约过期后继续增长；不依赖 bridge 清理消息，要求虚拟成员在 15 秒租约后消失并从两页成员列表移除；随后重启 bridge，要求虚拟成员 ID 与停桥前相同、TS3 C 视角每个网页身份只有一个、页面音轨重新播放、TS3 C/D 再次收到两路网页音频。
+- 首次运行暴露真实可靠性问题：重启 bridge 后在 TS3 反洪泛窗口内收到 `3329 banned (flood prevention)`，而每秒重试会持续延长封禁。修复（commit `6e98e75`）：`PresenceBridge` 在连接失败后按全局指数退避（8s→16s→32s→…，上限 60s，成功后复位），连接失败时断开并释放 Client socket；新增单元测试覆盖退避、到期重试、成功后复位。
+- GitHub Actions run [52467754615](https://github.com/avsba001/QuietZone/actions/runs/52467754615)（commit `6e98e75`）的 7 个 job 全部成功，`ts3-ui` 用时约 140 秒并输出 `bridge crash isolation and recovery passed`。
+- 尚未覆盖：正常 `SIGTERM` 停桥、TS3 Server 重启/不可用、LiveKit 断连、token 轮换、多实例并发，以及这次修复后的正式服务器复测；该场景的浏览器验证仍使用 fake mic 与协议 TS3 客户端。
+
 ### Compose 可选 profile 与 linux/amd64 镜像（2026-12-29）
 
 - `compose.yaml` 默认 profile 仍是 `lab`、`sfu`、`stun` 三服务。新增 `profiles: [ts3]` 的 `ts3`（官方 `teamspeak:3.13.9` 固定 digest、主机网络、数据卷 `./ts3-data:/var/ts3server`）与 `ts3-bridge`（`ghcr.io/avsba001/quietzone-ts3-bridge:${QUIETZONE_TS3_TAG:-latest}`、`network_mode: host`、数据卷 `/data`、只读挂载 `./tls:/suite/tls`）。**只有 `docker compose --profile ts3 up -d` 才启动这两个服务。**
@@ -113,8 +121,8 @@
 
 ## 下一步（按依赖顺序）
 
-1. **停桥与故障隔离（下一步）**：在正式/测试环境验证停 bridge、断 LiveKit、TS3 重启后网页 SFU/P2P 通话保持与恢复；验证 token 轮换、租约清理与重启收敛。
-2. **TS3 原生端与真实设备**：在真正 TS3 客户端上确认 C/D 的本地静音/逐人音量独立生效；用真实麦克风和两台设备验证 Web↔TS3 与 P2P 下的听感、延迟、音质及资源占用。
+1. **TS3 原生端与真实设备（下一步）**：在真正 TS3 客户端上确认 C/D 的本地静音/逐人音量独立生效；用真实麦克风和两台设备验证 Web↔TS3 与 P2P 下的听感、延迟、音质及资源占用。
+2. **补齐故障矩阵**：验证正常 `SIGTERM` 停桥、TS3 Server 重启/不可用、LiveKit 断连、token 轮换、多实例并发；修复快速重连/退避后可在正式环境复测一次；验证停桥期间网页通话始终可用。
 3. **稳定身份与状态**：当前 identity 是当前网页会话 `member.id`，重登会换 TS3 身份；需要可信 bridge 专用状态或稳定客户标识，再持久化 identity、偏好、断线重连和清理策略。
 4. **生命周期与权限**：验证 bridge 停止/重启、会话过期、强制闭麦、成员移动、心跳/租约竞争、publisher 重连和队列上限；配置 TS3 槽位/`maxUsers` 与权限检查；合并前验证 `container.yml` 的镜像发布与拉取。
 5. **扩展门禁**：商业授权确认、上游 beta 版本固定与升级策略、桥接失败隔离测试、槽位上限；满足后才讨论合并主线。
