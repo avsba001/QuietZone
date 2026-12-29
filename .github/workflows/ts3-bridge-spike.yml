@@ -109,7 +109,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [audio.integration.test.mjs, audio-quad.integration.test.mjs]
+        test: [audio.integration.test.mjs, audio-quad.integration.test.mjs, audio-channels.integration.test.mjs]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -118,13 +118,19 @@ jobs:
       LIVEKIT_API_KEY: testkey
       LIVEKIT_API_SECRET: livekit-ts3-ci-${{ github.run_id }}-0123456789abcdef0123456789abcdef
       QUIETZONE_LIVEKIT_URL: ws://127.0.0.1:19880
+      TS3_QUERY_PASSWORD: ts3-query-${{ github.run_id }}
     services:
       ts3:
         image: teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad
         env:
           TS3SERVER_LICENSE: accept
+          TS3SERVER_SERVERADMIN_PASSWORD: ts3-query-${{ github.run_id }}
+          TS3SERVER_QUERY_PROTOCOLS: raw
+          TS3SERVER_QUERY_IP: 0.0.0.0
+          TS3SERVER_QUERY_PORT: "10011"
         ports:
           - 9987:9987/udp
+          - 10011:10011
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -160,6 +166,9 @@ jobs:
       - name: Run bidirectional audio integration
         env:
           TS3_ADDR: 127.0.0.1:9987
+          TS3_QUERY_HOST: 127.0.0.1
+          TS3_QUERY_PORT: "10011"
+          TS3_QUERY_USER: serveradmin
           QZ_URL: http://127.0.0.1:18445
           QZ_BRIDGE_TOKEN: ${{ env.QUIETZONE_BRIDGE_TOKEN }}
           LIVEKIT_URL: ws://127.0.0.1:19880
