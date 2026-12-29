@@ -2,7 +2,7 @@
 
 QuietZone ↔ TeamSpeak 3 双向桥接服务（方案 B，可选扩展）。从零部署见 [TS3 部署教程](../../docs/ts3-bridge/DEPLOY.md) 与 [AI 部署任务书](../../docs/ts3-bridge/AI-DEPLOY.md)；完整的方案背景、验证记录、生产操作和剩余限制见 [docs/ts3-bridge/README.md](../../docs/ts3-bridge/README.md) 与 [PROGRESS.md](../../PROGRESS.md)。
 
-> 可选扩展：默认不随 `lab`/`sfu`/`stun` 启动，只在 `docker compose --profile ts3` 时启用；分支验证完成，准备合并到 `main`。真实 TS3 客户端本地音量 UI、真实设备听感/延迟、完整故障矩阵仍需人工验收。
+> 可选扩展，已随 `main` 发布；默认不随 `lab`/`sfu`/`stun` 启动，只在 `docker compose --profile ts3` 时启用。真实 TS3 客户端本地音量 UI、真实设备听感/延迟、完整故障矩阵仍需人工验收。
 
 ## 职责
 

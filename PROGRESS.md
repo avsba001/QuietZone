@@ -1,12 +1,22 @@
 # 验证进度 · 2026-12-29
 
+## 2026-12-29 · 合并 main、正式镜像发布与正式测试实例切换
+
+- 将 `feat/ts3-bridge` 快进合并到 `main` 并推送：`main` 由 `eba6121` 到 `e575d60`；`feat/ts3-bridge` 与 main 源码一致。
+- `main` 上两个工作流全部成功：`QuietZone container` run [52484106676](https://github.com/avsba001/QuietZone/actions/runs/52484106676) 的 `test`、`channels`、`publish` 均成功；`TS3 bridge spike` run [52484106723](https://github.com/avsba001/QuietZone/actions/runs/52484106723) 9/9 job 成功（checks、spike、presence、3 个 audio、ui、compose、channels）。
+- GHCR 发布已核对：`ghcr.io/avsba001/quietzone:latest` 与 `sha-e575d60374488fed29052eff1a45232ddb26522b` 指数 digest `sha256:6c77384069db0dcdb49810dfa8e5b082fd34fc50a8ac234c7d3b49d16c7975c8`（linux/amd64、linux/arm64）；`ghcr.io/avsba001/quietzone-ts3-bridge:latest` 与同 sha tag 指数 digest `sha256:0d8ac518022e88a7c8e9f1a6f7b6a4c9b73392c9464c2b0b6b644f545a13b66c`（linux/amd64）。
+- 正式服务器直连 GHCR 拉取大镜像长时间卡住；改用 GHCR 镜像源 `ghcr.nju.edu.cn` 拉取后核对两个 digest 与官方清单完全一致，retag 为官方 `ghcr.io/...` 名称，未改动运行中服务。
+- 正式测试实例切换：切换前备份到 `/opt/quietzone/backups/before-ts3-release.oSYkqj`（compose/.env/tls/private/data/runtime/ts3-data/ts3-bridge-data、SHA256SUMS 全通过、SQLite integrity ok 8 表）；将 `.env` 的 `QUIETZONE_TAG` 与 `QUIETZONE_TS3_TAG` 均设为 `sha-e575d60374488fed29052eff1a45232ddb26522b`，执行 `docker compose --profile ts3 up -d`。`lab`、`ts3-bridge` 切换为官方镜像；`ts3` 容器启动较慢导致 bridge 首个 tick 出现一次 `ECONNREFUSED 127.0.0.1:19011`，随后自动恢复且无持续错误；`sfu`、`stun` 容器 ID 未变。
+- 切换后冒烟：五服务 running 且 `lab`/`ts3-bridge` 使用官方 tag；QuietZone 4 个公开频道与 TS3 4 个频道名称/父子关系一致、映射 4 项；ServerQuery 登录成功；未授权 `/api/bridge/members` 返回 401；`check.sh` 退出 0；备份校验和全部通过；当前成员 0。
+- 尚未验证：真实 TS3 客户端本地音量 UI、真实设备听感/延迟/CPU、正常 SIGTERM/TS3 重启/LiveKit 断连/token 轮换/多实例、槽位与 `maxUsers`、跨重登稳定 identity。正式镜像发布后建议用官方 tag 进行一次人工验收。
+
 ## 2026-12-29 · 合并 main 准备：正式 Docker Compose 部署教程与 main CI（feat/ts3-bridge）
 
 - 部署教程 [DEPLOY.md](docs/ts3-bridge/DEPLOY.md) 改为面向合并后正式发布的 Docker Compose 流程：只使用 `compose.yaml` + `.env`，`docker compose --profile ts3 pull` / `up -d`；移除正文中的本地构建镜像步骤，要求部署前确认 `ghcr.io/avsba001/quietzone` 与 `ghcr.io/avsba001/quietzone-ts3-bridge` 目标 tag 已由 main/dev/tag 容器工作流发布并可拉取。
 - [AI-DEPLOY.md](docs/ts3-bridge/AI-DEPLOY.md) 同步改为免 Git、纯 Compose 发布镜像流程；镜像未发布时要求停止并报告，不得用源码构建或旧 main 镜像顶替。README、根 DEPLOY、根 AI-DEPLOY、组件 README 与设计文档补充入口。
 - `.github/workflows/ts3-bridge-spike.yml` 触发条件从仅 `feat/ts3-bridge` 扩展为 `main` push 与相关路径的 pull_request（保留分支 push 和 workflow_dispatch），使合并后 main/PR 仍运行 TS3 全部测试。
 - 合并检查：`feat/ts3-bridge` 相对 `origin/main`（`eba6121`）behind 0，分支基线是 main 当前 tip，可快进合并；`container.yml` 的 publish 已同时构建 `quietzone`（amd64/arm64）与 `quietzone-ts3-bridge`（amd64），tag 规则一致。
-- 尚未执行合并或推送 main；正式服务器仍运行当前多频道测试实例（`lab` `ts3-live-6805987`、bridge `ts3-channels-8a3ca49`），没有切换到正式发布镜像。合并后需实际观察容器工作流发布结果，再决定是否把正式测试实例切到发布 tag。
+- 该准备阶段完成时尚未执行合并或推送 main；随后已按下一节合并、发布并切换正式测试实例。
 - 合并前注意：`container.yml` 的 channels/test/publish 路径在本分支尚未通过实际 main 触发验证（此前仅验证分支工作流的 checks/ts3-compose 等）；TS3 工作流已覆盖 main 触发，但容器发布是另一条工作流。
 
 ## 2026-12-29 · TS3 多频道树、成员路由、逐频道音频与正式测试实例更新（feat/ts3-bridge，未并入 main）
