@@ -25,6 +25,9 @@ export class PresenceBridge {
     this.sleep = sleep
     this.log = log
     this.clients = new Map()
+    this.virtualMembers = []
+    this.nativeByClientID = new Map()
+    this.afterTick = null
   }
 
   async tick () {
@@ -54,7 +57,15 @@ export class PresenceBridge {
     }
     const entries = await this.gateway.roster([...this.clients.values()])
     const virtual = virtualMembers(entries, ownClientIds, this.channelId)
+    this.virtualMembers = virtual
+    this.nativeByClientID = new Map()
+    for (const entry of entries) {
+      const clientID = entry.clientID ?? entry.id
+      if (ownClientIds.has(clientID)) continue
+      this.nativeByClientID.set(clientID, memberIdForTs3(entry.uid || entry.databaseID || clientID))
+    }
     await this.quietzone.replaceBridgeMembers(virtual)
+    if (this.afterTick) await this.afterTick(this)
     return { webMembers: this.clients.size, ts3Members: virtual.length }
   }
 
@@ -78,6 +89,8 @@ export class PresenceBridge {
     const handles = [...this.clients.values()]
     this.clients.clear()
     for (const handle of handles) await this.gateway.disconnectWeb(handle)
+    this.virtualMembers = []
+    this.nativeByClientID.clear()
     await this.quietzone.replaceBridgeMembers([])
   }
 }

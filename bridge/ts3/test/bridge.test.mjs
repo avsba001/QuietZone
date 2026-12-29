@@ -55,8 +55,8 @@ test('presence bridge connects one TS3 identity per web member and publishes nat
     { id: 'ts3stale000000000000000000000000', name: 'TS3 stale', channel: 1, bridge: true },
   ])
   const gateway = new FakeGateway([
-    { uid: 'uid-c', name: 'TS3 C' },
-    { uid: 'uid-d', name: 'TS3 D' },
+    { clientID: 8, uid: 'uid-c', name: 'TS3 C' },
+    { clientID: 9, uid: 'uid-d', name: 'TS3 D' },
   ])
   const bridge = new PresenceBridge({ quietzone: qz, gateway, channelId: 1, connectDelayMs: 0 })
 
@@ -78,6 +78,7 @@ test('presence bridge connects one TS3 identity per web member and publishes nat
   assert.deepEqual(gateway.disconnects, ['web-b'])
   assert.deepEqual(gateway.connected.keys().toArray(), ['web-a'])
   assert.deepEqual(qz.posted.at(-1).map(m => m.name), ['TS3 D'])
+  assert.deepEqual([...bridge.nativeByClientID], [[9, memberIdForTs3('uid-d')]])
 
   await bridge.stop()
   assert.equal(gateway.connected.size, 0)

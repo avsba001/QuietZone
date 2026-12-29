@@ -7,6 +7,8 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@honeybbq/teamspeak": "1.0.0-beta.34"
+    "@honeybbq/teamspeak": "1.0.0-beta.34",
+    "@livekit/rtc-node": "1.2.4",
+    "opusscript": "0.1.1"
   }
 }
