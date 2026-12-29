@@ -78,6 +78,8 @@ docker compose logs --tail 30 lab sfu stun
 - 不要在没有 `QZ_TS3_TOKEN` 的情况下启用 profile；bridge 会因配置缺失退出。可单独执行 `docker compose --profile ts3 logs --tail 100 ts3-bridge` 排查。`quietzone-ts3-bridge` 镜像由 main/dev/tag 的容器工作流发布，使用前确认目标 tag 已发布。
 - 取消扩展时移除 profile 参数并用默认 `docker compose up -d` 启动；保留 `ts3-data/`、`ts3-bridge-data/` 以便日后恢复。备份时连同这两个目录、`.env`、`compose.yaml`、`data/`、`tls/` 一起保存。
 
+> TS3 profile 的完整从零部署、端口/许可、备份回滚和排错见 [TS3 部署教程](docs/ts3-bridge/DEPLOY.md) 与 [TS3 AI 部署任务书](docs/ts3-bridge/AI-DEPLOY.md)。
+
 ## 3. 可选 Nginx 反代
 
 仅在 SELF_SIGNED=false 时使用。域名解析至服务器，替换下面的域名、证书路径及后端端口。适用于 Nginx 直接接收客户端连接且与应用共享宿主机网络。独立桥接容器中的 127.0.0.1 不指向宿主机。

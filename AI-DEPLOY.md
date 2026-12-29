@@ -2,6 +2,8 @@
 
 将本文件及同版本的 [compose.yaml](compose.yaml) 交给具有目标机器终端权限的 AI。只在指定主机上执行授权操作。不要在聊天中索要或输出私钥、口令、令牌、完整 .env 或完整渲染配置。
 
+如用户明确要求启用 TS3 可选 profile，请改用 [TS3 AI 部署任务书](docs/ts3-bridge/AI-DEPLOY.md) 与 [TS3 部署教程](docs/ts3-bridge/DEPLOY.md)；不要直接按本文件开启 `ts3` profile。
+
 ## 用户可复制的指令
 
 > 在我指定的 Linux 主机 /opt/quietzone 部署 QuietZone，采用免 Git 的 Compose 方案。我的公网出入口一致，使用 PUBLIC_IP=auto，已有 DDNS 域名 voice.example.com，Web TCP 11266，媒体 TCP 11267、UDP 11268，自动自签。请自动生成管理员、访客口令和共享密钥，保留已有数据，验证后只报告访问地址、证书指纹、验收结果和凭据所在位置。

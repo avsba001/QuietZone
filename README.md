@@ -72,6 +72,8 @@ docker compose --profile ts3 ps
 - `SELF_SIGNED=true` 时 bridge 会等待并信任 `tls/cert.pem`；`SELF_SIGNED=false` 时必须同时设置 `QZ_TS3_QUIETZONE_URL=http://127.0.0.1:${WEB_PORT}`（与 `WEB_PORT` 相同），因为应用只监听本机 HTTP。可选变量：`QZ_TS3_VOICE_PORT`（默认 9987）、`QZ_TS3_QUERY_PORT`（默认 19011）、`QZ_TS3_QUERY_PASSWORD`、`QZ_TS3_FILETRANSFER_PORT`（默认 19033）、`QZ_TS3_INTERVAL_MS`（默认 1000）、`QUIETZONE_TS3_TAG`（默认 latest）。`QZ_TS3_CHANNEL` 仅为旧单频道模式保留，多频道镜像不使用它限定范围。
 - 该扩展仍在 `feat/ts3-bridge` 分支验证；bridge 镜像的 linux/amd64 构建、多频道树/成员同步、双语/逐频道音频、真实浏览器静音/音量、P2P 与强杀停桥恢复烟测见 PROGRESS。当前未验真实设备听感与 TS3 原生客户端本地音量 UI。`quietzone-ts3-bridge` 由 main/dev/tag 的容器工作流发布；对应 tag 未发布时 `pull` 会失败。
 
+> TS3 profile 的完整从零部署步骤、许可与端口、备份回滚和排错见 [TS3 部署教程](docs/ts3-bridge/DEPLOY.md) 与 [AI 部署任务书](docs/ts3-bridge/AI-DEPLOY.md)。
+
 ## 加入频道
 
 管理员和普通成员都必须填写昵称，不能只填空白字符。启用语音服务时，登录进入大厅、切换频道或被管理员移动后自动连接语音。首次使用按浏览器提示授权麦克风。静音和强制闭麦会跨频道保留。手动断开后，在当前频道可点「连接语音」重试。
