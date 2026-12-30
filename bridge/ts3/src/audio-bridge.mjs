@@ -145,8 +145,20 @@ export class AudioBridge {
         if (done || state.closed) break
         const handle = this.presence.clients.get(state.memberId)
         if (!handle || handle.channel !== state.qzChannel) continue
-        const packet = state.codec.encodeFrame(frame.data)
-        handle.client.sendVoice(packet, Codec.OpusVoice)
+        try {
+          const packet = state.codec.encodeFrame(frame.data)
+          handle.client.sendVoice(packet, Codec.OpusVoice)
+          state.sendFailed = false
+        } catch (error) {
+          // The TS3 client reconnects in place after a server restart. Keep the
+          // LiveKit subscription and consume frames, dropping only the outage
+          // frames; otherwise the existing track never re-subscribes and
+          // web→TS3 audio stays dead until the page reloads.
+          if (!this.stopped && !state.closed && !state.sendFailed) {
+            state.sendFailed = true
+            this.log.error?.('TS3 web→TS3 audio error:', error?.message || error)
+          }
+        }
       }
     } catch (error) {
       if (!state.closed && !this.stopped) this.log.error?.('TS3 web→TS3 audio error:', error?.message || error)
