@@ -386,8 +386,12 @@ try {
     const names = [...ts3C.view.clients.values()].map(entry => entry.nickname)
     return !names.includes(NAME_A) && !names.includes(NAME_B)
   }, 20_000)
+  // Graceful SIGTERM clears the roster immediately, unlike the lease expiry
+  // after a crash. Leave enough time for TS3's connection antiflood to decay
+  // before restarting (the crash test waits out its 15s lease first).
+  await sleep(12_000)
   bridge = startBridge(currentBridgeToken)
-  await expectBidirectional(heardC, 'SIGTERM recovery')
+  await expectBidirectional(heardC, 'SIGTERM recovery', 90_000)
   console.log('SIGTERM FAULT PASSED')
 
   // 2. Restart the TS3 server process. Web P2P must keep flowing while TS3 is
@@ -442,6 +446,7 @@ try {
     body: JSON.stringify({ members: [] }),
   })
   if (rejected.status !== 401) throw new Error('old bridge token was not rejected: ' + rejected.status)
+  await sleep(8_000)
   bridge = startBridge(newToken)
   joinTokens.length = 0
   await join(adminPage, NAME_A, adminSecret)
