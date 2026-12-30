@@ -1,6 +1,6 @@
 # TeamSpeak 3 双向桥接（方案 B）· 分支调研与首阶段方案
 
-> **状态（2026-12-30）**：已合并到 `main`（最新发布 tag `sha-666c15458a17f98685827d6d9c619e97c7729909`）；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence、1+1/2+2 与每频道音频隔离、真实浏览器逐人静音/音量与 P2P 验收、多频道树/成员路由，以及正常 SIGTERM、TS3 重启、LiveKit 断连、bridge token 轮换故障矩阵（自动化 + 正式测试实例）。Compose `ts3` 可选 profile、bridge Dockerfile 和 linux/amd64 镜像构建已随 main 发布；正式测试实例已切换到官方不可变镜像 tag `sha-666c154…`（切换前备份 `/opt/quietzone/backups/before-ts3-fault-deploy.X7LMX7`；故障矩阵期间已轮换 `QZ_TS3_TOKEN`）。真实设备听感/延迟/CPU、网页逐人静音/音量与 TS3 原生客户端本地控制、多实例/槽位/稳定 identity 与更完整发布验收尚未完成。
+> **状态（2026-12-30）**：已合并到 `main`（TS3 故障矩阵发布 tag `sha-666c15458a17f98685827d6d9c619e97c7729909`；后续 `e26f758` 增加登录 Cookie 持久化）；扩展默认关闭，现有网页通话行为不变。已完成授权/库核查、四身份语音探针、presence、1+1/2+2 与每频道音频隔离、真实浏览器逐人静音/音量与 P2P 验收、多频道树/成员路由，以及正常 SIGTERM、TS3 重启、LiveKit 断连、bridge token 轮换故障矩阵（自动化 + 正式测试实例）。Compose `ts3` 可选 profile、bridge Dockerfile 和 linux/amd64 镜像构建已随 main 发布；正式测试实例已切换到官方不可变镜像 tag `sha-666c154…`（切换前备份 `/opt/quietzone/backups/before-ts3-fault-deploy.X7LMX7`；故障矩阵期间已轮换 `QZ_TS3_TOKEN`）。真实设备听感/延迟/CPU、网页逐人静音/音量与 TS3 原生客户端本地控制、多实例/槽位/稳定 identity 与更完整发布验收尚未完成。
 
 > 从零部署请按 [TS3 部署教程](DEPLOY.md) 或 [AI 部署任务书](AI-DEPLOY.md)；组件运行、环境变量与排障说明见 [bridge/ts3/README.md](../../bridge/ts3/README.md)。
 

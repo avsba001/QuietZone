@@ -1,5 +1,20 @@
 # 验证进度 · 2026-12-30
 
+## 2026-12-30 · 登录 Cookie：刷新网页保持登录
+
+- 需求：用户要求新增 cookies，刷新网页不再掉登录。
+- 实现（commit `e26f758`，分支 `feat/persistent-login`，已合并 main）：
+  - 新增 `cmd/quietzone/session_cookie.go`：`/api/join` 设置 `qz_session` HttpOnly、SameSite=Strict、Path=/；HTTPS 直连或可信 `X-Forwarded-Proto: https` 时带 Secure，不设 Max-Age（会话 Cookie）；`/api/leave` 清除；无效/过期 Cookie 在非 join API 请求中清除。
+  - REST、`/api/events`、`/api/direct` 都支持 Cookie 兜底，`Authorization: Bearer` 仍优先；events 首帧空 token 时回退 Cookie；新事件连接替换旧连接时旧连接收到 4002。
+  - `frontend/Tree.vue`：刷新后通过 Cookie 恢复 self、事件和自动语音；`pagehide` 不再调用 `/api/leave` 或清空状态；显式退出仍撤销会话并清除 Cookie；4002 停止自动重连并提示刷新接管；4001/过期仍清状态。
+  - 限制：会话仍是内存态，45 秒无活动过期；关闭页面超过约 45 秒、关闭浏览器或 QuietZone 重启后仍需重新加入（浏览器会话 Cookie 不设 Max-Age）。Cookie 不保存口令。同一浏览器多标签共享登录，后连接标签接管，旧页停止重连并提示；多标签路径未单独浏览器自动化。
+- 本地验证：`go vet ./...`、`go test ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs`、`npm test --prefix bridge/ts3`（14 pass/0 fail/5 skipped）全部通过。
+  - `session_cookie_test.go` 覆盖恢复、退出/失效清除、45 秒过期、Bearer 优先、纯 HTTP 与代理 Secure；`direct_test.go` 增加 Cookie 直连鉴权；`tests/channels.mjs` 覆盖 Cookie 属性（HttpOnly/SameSite/Path）、刷新自动恢复同成员同频道、刷新后 Cookie 鉴权聊天、显式退出清除 Cookie、频道密码记忆。
+- CI/发布：main 容器 run [52662384242](https://github.com/avsba001/QuietZone/actions/runs/52662384242) 与 TS3 run [52662384347](https://github.com/avsba001/QuietZone/actions/runs/52662384347) 成功；GHCR `sha-e26f7583e822f75e91099b576a243620b3bdad6d` 发布：`quietzone` digest `sha256:557d52ec874fc3e8b32740e20a9b72aafceee7579ac5dad811359ab28885fc21`，`quietzone-ts3-bridge` digest `sha256:7ec0fd0691d646ba59ebb270a2fc1d1267a37ba4414a97a816a46fc5b9987ecd`，`latest` 已同步。
+- 正式测试实例：确认无在线成员后，经 `ghcr.nju.edu.cn` 拉取并核对 digest；备份到 `/opt/quietzone/backups/before-login-cookie-release.YTDsYV`（SQLite integrity ok、SHA256SUMS 通过）；`.env` 两个 tag 设为 `sha-e26f758…` 后 `up -d`；`lab`/`ts3-bridge` 重建，`sfu`/`stun` 容器 ID 未变；启动瞬间 bridge 仍出现一次 `ECONNREFUSED 127.0.0.1:19011`。
+- 正式 HTTPS 页面验证（Playwright，fake mic）：`qz_session` 为 HttpOnly=true、Secure=true、SameSite=Strict、Path=/、无 Max-Age；加入后刷新页面保持同一成员 ID 与频道「挂机」，不出现登录表单；刷新后聊天 WebSocket 通过 Cookie 发出消息并显示；点击退出后 Cookie 清除、登录表单出现；测试后 5 服务 running、4 频道映射一致、成员 0、`check.sh` 退出 0、备份 SHA256SUMS 通过。
+- 仍未验证/不支持：关闭浏览器后仍保持登录（当前会话 Cookie 和 45 秒内存会话不支持持久记住）、多标签页面接管浏览器自动化、真实设备听感/延迟/长时间在线。
+
 ## 2026-12-30 · TS3 故障矩阵自动化、重连修复与正式环境验证
 
 - 用户真实环境反馈：2 个网页 + 1 个原版 TS3 客户端可互相通话；网页逐人静音/音量、TS3 原生客户端本地静音/逐人音量尚未测试。
