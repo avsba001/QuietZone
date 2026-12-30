@@ -5,7 +5,7 @@
 
 [AI 部署任务书](AI-DEPLOY.md) · [方案与验收记录](README.md) · [组件 README](../../bridge/ts3/README.md)
 
-> **适用版本**：本教程面向合并到 `main` 后的正式发布镜像，按 Docker Compose 部署。先确认 `ghcr.io/avsba001/quietzone` 与 `ghcr.io/avsba001/quietzone-ts3-bridge` 的目标 tag 已由 main 容器工作流发布并可拉取；镜像未发布时不要在本教程流程中改为源码构建。真实设备听感、TS3 原生客户端本地音量和完整故障矩阵仍未人工验收。
+> **适用版本**：本教程面向合并到 `main` 后的正式发布镜像，按 Docker Compose 部署。先确认 `ghcr.io/avsba001/quietzone` 与 `ghcr.io/avsba001/quietzone-ts3-bridge` 的目标 tag 已由 main 容器工作流发布并可拉取；镜像未发布时不要在本教程流程中改为源码构建。故障矩阵（正常 SIGTERM、TS3 重启、LiveKit 断连、bridge token 轮换）已通过自动化与正式测试实例验证；真实设备听感、TS3 原生客户端本地音量仍需人工验收。
 
 ## 0. 许可、镜像与端口
 
@@ -167,7 +167,7 @@ docker compose up -d
 
 `ts3-data/`、`ts3-bridge-data/` 默认保留以便恢复；如需删除需单独确认。移除桥接令牌后接口关闭，虚拟成员最多 15 秒后过期。
 
-- 修改 `QZ_TS3_QUERY_PASSWORD`、TS3 `serveradmin` 密码或 `QZ_TS3_TOKEN` 前先备份；查询密码必须与 TS3 当前 serveradmin 一致，并重启 `ts3` 与 `ts3-bridge`。更换共享令牌会同时影响 `lab` 与 bridge；先停 bridge 再换更稳妥。
+- 修改 `QZ_TS3_QUERY_PASSWORD`、TS3 `serveradmin` 密码或 `QZ_TS3_TOKEN` 前先备份；查询密码必须与 TS3 当前 serveradmin 一致，并重启 `ts3` 与 `ts3-bridge`。更换共享令牌会同时影响 `lab` 与 bridge；先停 bridge，更新 `.env` 后 `docker compose --profile ts3 up -d lab ts3-bridge`。故障矩阵已验证：旧令牌立即 401、新令牌桥接恢复；但 QuietZone 内存会话会随 `lab` 重启失效，网页用户需要重新加入，不支持零中断轮换。
 
 ## 5. 常见问题
 
@@ -185,5 +185,5 @@ docker compose up -d
 
 - 本次合并后 main 容器工作流已实际运行并发布两个镜像（`sha-e575d60374488fed29052eff1a45232ddb26522b` 与 `latest`，digest 已核对）；以后每次部署前仍须确认目标 tag 已发布且可拉取。功能验证和正式发布是两道门，未完成发布确认前不要对公网长期使用。
 - 锁定/密码频道不向 TS3 同步；不提供跨系统管理员移动/文字消息同步；已有同名公开 TS3 频道会被复用并随 QuietZone 改名/移动；TS3-only 频道保留。
-- 尚未验证：正常 SIGTERM 停桥、TS3 Server 重启/不可用、LiveKit 断连、token/密码轮换、多实例、TS3 原生客户端本地音量 UI、真实设备听感/延迟/CPU、虚拟成员计入 `maxUsers`/槽位预算、跨重登稳定 identity。
+- 已由自动化/正式测试验证：正常 SIGTERM 停桥、TS3 容器重启、LiveKit 停止/恢复、bridge token 轮换（需重启 QuietZone，网页需重新加入）。尚未验证：查询密码轮换、多实例、TS3 原生客户端本地音量 UI、真实设备听感/延迟/CPU、虚拟成员计入 `maxUsers`/槽位预算、跨重登稳定 identity。
 - 自动化测试使用 fake microphone 与协议 TS3 客户端；人工听感和用户环境验收仍需执行。完整验收记录见 [PROGRESS.md](../../PROGRESS.md) 与 [方案文档](README.md)。

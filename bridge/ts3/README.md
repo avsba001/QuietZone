@@ -2,7 +2,7 @@
 
 QuietZone ↔ TeamSpeak 3 双向桥接服务（方案 B，可选扩展）。从零部署见 [TS3 部署教程](../../docs/ts3-bridge/DEPLOY.md) 与 [AI 部署任务书](../../docs/ts3-bridge/AI-DEPLOY.md)；完整的方案背景、验证记录、生产操作和剩余限制见 [docs/ts3-bridge/README.md](../../docs/ts3-bridge/README.md) 与 [PROGRESS.md](../../PROGRESS.md)。
 
-> 可选扩展，已随 `main` 发布；默认不随 `lab`/`sfu`/`stun` 启动，只在 `docker compose --profile ts3` 时启用。真实 TS3 客户端本地音量 UI、真实设备听感/延迟、完整故障矩阵仍需人工验收。
+> 可选扩展，已随 `main` 发布；默认不随 `lab`/`sfu`/`stun` 启动，只在 `docker compose --profile ts3` 时启用。正常 SIGTERM、TS3 重启、LiveKit 断连和 bridge token 轮换已通过自动化与正式测试实例故障矩阵；真实 TS3 客户端本地音量 UI、真实设备听感/延迟仍需人工验收。
 
 ## 职责
 
@@ -94,5 +94,6 @@ Compose 可选 profile 还暴露 `QZ_TS3_TOKEN`、`QZ_TS3_VOICE_PORT`、`QZ_TS3_
 - 强杀 bridge 后 TS3 可能保留同 UID 的 ghost client；桥接等待它从 TS3 消失后再用持久 identity 重连，避免 521（too many clones）和 3329（反洪泛）。
 - 虚拟成员不占 QuietZone `maxUsers`；网页重登会生成新的 session member ID，因此当前会得到新的 TS3 identity；TS3 槽位/权限预算尚未配置。
 - 锁定/密码频道不在 TS3 中显示；已有同名公开 TS3 频道会被复用并随 QuietZone 改名/移动；TS3-only 频道不会被删除。
-- 尚未验证：正常 `SIGTERM` 停桥、TS3 Server 重启/不可用、LiveKit 断连、token/密码轮换、多实例、TS3 原生客户端本地音量 UI、真实设备听感与延迟。
+- 断线恢复：TS3 voice client/ServerQuery 使用上游自动重连并退避；LiveKit observer/publisher 断线后重建；TS3 client 重连期间 web→TS3 音频泵保留 LiveKit 订阅、丢弃断线帧后继续。正常 SIGTERM、TS3 容器重启、LiveKit 停止/恢复、bridge token 轮换已由 `test/faults.integration.mjs` 和正式测试实例验证；token 轮换需重启 QuietZone，网页需重新加入。
+- 尚未验证：查询密码轮换、TS3/LiveKit 长时间故障与反复重启、多实例、TS3 原生客户端本地音量 UI、真实设备听感/延迟/CPU、槽位与 `maxUsers` 预算、跨重登稳定 identity。
 - 改动与验收证据见 [PROGRESS.md](../../PROGRESS.md)；部署与回滚步骤见 [DEPLOY.md](../../DEPLOY.md) 和 [docs/ts3-bridge/README.md](../../docs/ts3-bridge/README.md)。

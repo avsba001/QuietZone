@@ -1,4 +1,22 @@
-# 验证进度 · 2026-12-29
+# 验证进度 · 2026-12-30
+
+## 2026-12-30 · TS3 故障矩阵自动化、重连修复与正式环境验证
+
+- 用户真实环境反馈：2 个网页 + 1 个原版 TS3 客户端可互相通话；网页逐人静音/音量、TS3 原生客户端本地静音/逐人音量尚未测试。
+- 代码修复（commit `9cdb3cc`、`666c154`；分支 `fix/ts3-fault-matrix`，已合并 main `666c154`）：
+  - `TeamspeakGateway` 的 voice Client 启用上游自动重连（初始 4s、上限 60s、30% 抖动、永久重试）；`TeamspeakQuery` 启用 Query 自动重连（初始 1.5s、上限 20s、30% 抖动）。TS3 Server 重启后无需重启 bridge。
+  - `AudioBridge` 监听 observer `RoomEvent.Disconnected`，清理旧轨道并按退避重建 observer；publisher 断线清理，连接失败按退避重试；连接成功后复位退避。
+  - `pumpWebTrack` 在 TS3 client 重连期间保留 LiveKit 订阅并丢弃断线帧，恢复后继续发送 web→TS3 音频；此前一次 `not connected` 会让该 web 音轨永久丢失直到切换频道或刷新页面。
+- 新增 `bridge/ts3/test/faults.integration.mjs` 和 CI job `ts3-faults`：2 个真实浏览器页面（fake mic）+ 1 个协议 TS3 客户端 + 独立 TS3 容器，覆盖正常 SIGTERM、TS3 容器重启、LiveKit 停止/恢复、bridge token 轮换。CI 用独立 TS3 容器并 `docker restart`；正常 SIGTERM 后等待约 15s 让 TS3 连接反洪泛衰减再重启（SIGKILL 场景仍等待 15s 租约）。
+- CI：分支 run [52657672037](https://github.com/avsba001/QuietZone/actions/runs/52657672037)（commit `666c154`）10/10 job 成功；合并 main 后容器 run [52658307957](https://github.com/avsba001/QuietZone/actions/runs/52658307957) 与 TS3 工作流 run [52658307970](https://github.com/avsba001/QuietZone/actions/runs/52658307970) 成功。GHCR `sha-666c15458a17f98685827d6d9c619e97c7729909` 已发布：`quietzone` digest `sha256:26cf1cb5d96878106054b45c27e1d8cb20c40e4a5f867c0cda38c8aae963a5e5`（amd64+arm64），`quietzone-ts3-bridge` digest `sha256:678cd5caf71bffc5072e1c627ddf1d1d381e158102c0d246ce79f4458b7b13c1`（amd64）。
+- 正式测试实例更新：确认无在线成员后，通过 `ghcr.nju.edu.cn` 镜像源拉取 `sha-666c154…`，核对 digest 与官方清单一致；停 `ts3`/`ts3-bridge` 备份到 `/opt/quietzone/backups/before-ts3-fault-deploy.X7LMX7`（SQLite integrity ok、SHA256SUMS 全通过）；把 `.env` 的 `QUIETZONE_TAG`/`QUIETZONE_TS3_TAG` 设为该 tag 并 `up -d`。`lab`/`ts3-bridge` 重建，`sfu`/`stun` 容器 ID 未变；启动瞬间 bridge 仍出现一次 `ECONNREFUSED 127.0.0.1:19011` 后恢复。
+- 正式环境故障矩阵（headless Chromium fake mic + 协议 TS3 客户端，2 网页 + 1 TS3，均为官方发布镜像 `sha-666c154…`）：
+  - **正常 SIGTERM 停桥**：`docker compose stop ts3-bridge` 退出码 0；网页保持“已连接语音”，P2P 音频包继续增长；虚拟成员与 TS3 中的桥接 web 身份消失；等待 12s 后启动 bridge，虚拟成员 ID 不变、每 web 一个 TS3 身份、双向音频恢复。
+  - **TS3 容器重启**：`docker compose restart ts3`；网页 P2P 包继续增长；TS3 原生客户端同 identity 重连；bridge 的 Query 与 voice clients 自动重连，双向音频恢复，每 web 仅一个桥接身份。
+  - **LiveKit 停止/恢复**：`docker compose stop sfu` 约 5s 再启动；网页保持已连接语音与 P2P；bridge observer/publisher 重建，网页音轨与 TS3↔网页双向音频恢复，不需要刷新页面。
+  - **bridge token 轮换**：停 bridge，在服务器生成新 `QZ_TS3_TOKEN` 并写入 `.env`，`up -d lab ts3-bridge`；旧 token 对 `/api/bridge/members` 返回 401；页面重新加入后桥接与双向音频恢复。限制：QuietZone 会话保存在内存，重启 `lab` 会使原网页会话失效，需重新加入；不支持零中断轮换。
+- 测试后检查：5 服务 running（`lab`/`ts3-bridge` 为 `sha-666c154…`），4 个频道映射一致、成员 0；`check.sh` 退出 0；部署备份 `SHA256SUMS` 全部通过。正式 `.env` 已轮换 `QZ_TS3_TOKEN`，新值只保存在服务器，旧值在备份中。
+- 仍未完成：真实设备听感/延迟/CPU 与长时间通话；网页逐人静音/音量、TS3 原生客户端本地静音/逐人音量；查询密码轮换、多实例、槽位与 `maxUsers`/权限检查、跨重登稳定 identity、arm64 bridge、上游 beta 升级策略、商业授权确认。TS3 与 bridge 同时启动时仍可能出现一次 `ECONNREFUSED` 自动恢复。
 
 ## 2026-12-29 · 合并 main、正式镜像发布与正式测试实例切换
 
@@ -129,7 +147,7 @@
 
 - 正式服务器 `/opt/quietzone` 升级应用镜像到 `sha-f7600b4894dac149f6eb3aa6a7955b8f190a4d42`（PR #11 后端；合并后的文档提交 `169ec98` 不改变镜像），LiveKit 从 `v1.14.0` 升级到 `v1.14.1`。保持现有 Compose 结构、端口、证书、环境配置 与数据不变，未切换单文件部署，也未启用 `PUBLIC_IP=auto`。
 - 部署前备份到 `backups/before-f7600b4.KrzUFv`（compose.yaml、image-ids.txt、images.txt、channels.sqlite）；加载镜像 ID：应用 `sha256:cc1a5da2575db5e1f53de81e975d74cf31162e59fe2e06e589c490213d3bc664`，LiveKit `sha256:ecf71e0aab7f679f5b249d24f6319f7312933556d93c15403ac9e0c38ad291ed`。仅重建 `lab` 和 `sfu`，`stun` 容器未重建。
-- `check.sh` 通过（4 个频道、HTTPS 页面/脚本/模型来源 200、证书 IP 匹配、STUN 回环）；LiveKit 启动日志确认版本 `1.14.1`、nodeIP `203.135.99.6`、TCP/UDP 媒体端口 `11267`。Playwright 外网回归聊天正常，3.5 秒双端入站 RTP 增量 92/88（149→241、198→286），本次候选对使用 TCP 11267 中继路径；UDP 外部路径未在本次回归中单独选中。
+- `check.sh` 通过（4 个频道、HTTPS 页面/脚本/模型来源 200、证书 IP 匹配、STUN 回环）；LiveKit 启动日志确认版本 `1.14.1`、nodeIP 为真实公网地址（此处省略）、TCP/UDP 媒体端口 `11267`。Playwright 外网回归聊天正常，3.5 秒双端入站 RTP 增量 92/88（149→241、198→286），本次候选对使用 TCP 11267 中继路径；UDP 外部路径未在本次回归中单独选中。
 
 ## 2026-12-23 · 自动识别公网 IPv4 与手动地址（PR #11 已合并）
 
