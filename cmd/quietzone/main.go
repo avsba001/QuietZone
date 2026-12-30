@@ -104,6 +104,9 @@ func setup(db *sql.DB, admin string) (*app, error) {
 	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS chat_settings(id INTEGER PRIMARY KEY, images INTEGER NOT NULL); INSERT OR IGNORE INTO chat_settings VALUES(1,0)"); err != nil {
 		return nil, err
 	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS login_tokens(digest BLOB PRIMARY KEY, member_id TEXT NOT NULL, name TEXT NOT NULL, admin INTEGER NOT NULL, pref TEXT NOT NULL DEFAULT '', credential TEXT NOT NULL, expires INTEGER NOT NULL)`); err != nil {
+		return nil, err
+	}
 	if err := db.QueryRow("SELECT images FROM chat_settings WHERE id=1").Scan(&a.images); err != nil {
 		return nil, err
 	}
@@ -155,6 +158,12 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	a.expire(now)
 	key, fromCookie := sessionRequestToken(r)
 	self := a.sessions[key]
+	if self == nil && r.URL.Path == "/api/tree" {
+		if restoredKey, restored, ok := a.restoreRememberLogin(w, r, now); ok {
+			key, self = restoredKey, restored
+			a.notify()
+		}
+	}
 	if self == nil && fromCookie && r.URL.Path != "/api/join" {
 		clearSessionCookie(w, r)
 	}
@@ -263,6 +272,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "房间已满", 409)
 			return
 		}
+		a.deleteRememberToken(rememberCookieValue(r))
 		if self != nil {
 			a.removeSession(key, self)
 		}
@@ -276,6 +286,15 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 		a.sessions[key] = self
 		setSessionCookie(w, r, key)
+		if input.Remember {
+			if raw, err := a.createRememberLogin(self, now); err == nil {
+				setRememberCookie(w, r, raw)
+			} else {
+				clearRememberCookie(w, r)
+			}
+		} else {
+			clearRememberCookie(w, r)
+		}
 		a.notify()
 		json.NewEncoder(w).Encode(map[string]string{"token": key})
 		return
@@ -302,15 +321,19 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 		a.images = *input.Images
 	case "/api/switch", "/api/move", "/api/leave":
-		if self == nil {
-			http.Error(w, "请先加入", 401)
+		if r.URL.Path == "/api/leave" {
+			if self != nil {
+				a.removeSession(key, self)
+				a.notify()
+			}
+			a.deleteRememberToken(rememberCookieValue(r))
+			clearSessionCookie(w, r)
+			clearRememberCookie(w, r)
+			w.WriteHeader(204)
 			return
 		}
-		if r.URL.Path == "/api/leave" {
-			a.removeSession(key, self)
-			clearSessionCookie(w, r)
-			a.notify()
-			w.WriteHeader(204)
+		if self == nil {
+			http.Error(w, "请先加入", 401)
 			return
 		}
 		target := self

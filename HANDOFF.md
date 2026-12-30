@@ -79,14 +79,15 @@ Go 服务和 Vue 频道树是唯一应用入口。frontend/room.css 仍由 tree.
 
 图片策略由管理员通过 /api/images 修改，SQLite chat_settings 只保存全局开关。frontend/chat.ts 负责浏览器图片转换，Tree.vue 只在内存保留消息。严禁把正文、图片、首帧令牌写入日志或存储。
 
-## 登录 Cookie 与刷新恢复 · 2026-12-30
+## 登录 Cookie 与 30 天记住登录 · 2026-12-30
 
 - `/api/join` 返回 JSON token 的同时设置 `qz_session` 会话 Cookie：`HttpOnly`、`SameSite=Strict`、`Path=/`；在 HTTPS 直连或可信反向代理 `X-Forwarded-Proto: https` 时带 `Secure`，无 `Max-Age`（浏览器会话 Cookie）。Cookie 只存随机令牌，不存口令。
-- REST（`/api/*`）、`/api/events` 与 `/api/direct` 都接受 Cookie 鉴权；`Authorization: Bearer` 仍优先，兼容旧客户端。事件 WebSocket 首帧发送空 token 时回退 Cookie；同会话被新 WebSocket 接管时旧连接收到关闭码 4002。
-- `frontend/Tree.vue`：`refresh()` 通过 Cookie 返回的 `self` 恢复登录；首次挂载发现会话后连接事件；`pagehide` 只断开语音/事件，不再调用 `/api/leave`；显式「退出」仍调用 `/api/leave` 撤销会话并由服务端清除 Cookie。刷新强制重新连接 WebSocket，聊天记录仍不保留。
-- 失效/过期的 Cookie 会在非 `/api/join` 的 API 请求中清除。会话仍由现有 45 秒无活动过期与内存会话约束：关闭页面超过约 45 秒、关闭浏览器、QuietZone 重启或会话过期后要重新加入。多标签页共享登录；后连接标签接管，旧页收到 4002 后提示刷新接管且不自动重连。
-- 本地验证：`go test ./...`、`go vet ./...`、`npm ci`、`npm run build`、`tests/check.sh`、`tests/channels.mjs`、`npm test --prefix bridge/ts3` 全部通过。`tests/channels.mjs` 覆盖 Cookie 属性（HttpOnly/SameSite/Path）、刷新自动恢复同一成员和频道、刷新后 Cookie 鉴权的事件/聊天、显式退出清除 Cookie、聊天记录刷新清空以及频道密码记忆。`session_cookie_test.go` 覆盖恢复、退出/失效清除、45 秒过期、Bearer 优先、纯 HTTP 与反向代理 Secure，以及直连信令 Cookie 鉴权。
-- 发布与正式验证（commit `e26f758`）：main 容器 run [52662384242](https://github.com/avsba001/QuietZone/actions/runs/52662384242)、TS3 run [52662384347](https://github.com/avsba001/QuietZone/actions/runs/52662384347) 成功；`sha-e26f7583e822f75e91099b576a243620b3bdad6d` 镜像已发布并部署到正式测试实例，切换前备份 `/opt/quietzone/backups/before-login-cookie-release.YTDsYV`。正式 HTTPS 页面验证 `qz_session` 的 HttpOnly/Secure/SameSite=Strict/Path=/ 和会话 Cookie 属性、刷新后同一成员 ID 与频道保持、刷新后 Cookie 鉴权聊天、显式退出清除 Cookie；测试后成员 0、5 服务 running、`check.sh` 通过、备份校验通过。关闭浏览器后保持登录、多标签接管浏览器自动化和真实设备听感仍未验证。
+- 登录表单新增默认勾选的「在此浏览器保持登录 30 天」。勾选时 `/api/join` 另设 `qz_remember`：HttpOnly、SameSite=Strict、Path=/、HTTPS 下 Secure、Max-Age 30 天；SQLite `login_tokens` 只保存随机令牌的 SHA-256 摘要及 member_id/name/admin/pref/credential/expires。未勾选不设置并清除旧持久登录及数据库记录。
+- 无有效内存会话的 `/api/tree` 会验证 `qz_remember`：有效则复用同 member ID 的在线会话，或新建同 ID/角色/偏好会话并签发新的 `qz_session`；因此关闭浏览器、45 秒内存会话过期或 QuietZone 重启后，30 天内重新打开页面会自动恢复同一成员和权限（30 天从登录时固定计算，重新加入可续期）。事件的 4001 过期路径刷新并重连；`/api/leave` 撤销会话、`login_tokens` 记录并清除两个 Cookie。修改 `QZ_ADMIN`/`QZ_PIN` 会使绑定旧凭据的持久登录失效。
+- REST（`/api/*`）、`/api/events` 与 `/api/direct` 接受 Cookie 鉴权；`Authorization: Bearer` 仍优先，兼容旧客户端。事件 WebSocket 首帧发送空 token 时回退 Cookie；同会话被新 WebSocket 接管时旧连接收到关闭码 4002。
+- `frontend/Tree.vue`：`refresh()` 通过 Cookie 返回的 `self` 恢复登录；首次挂载发现会话后连接事件；`pagehide` 只断开语音/事件，不再调用 `/api/leave`；4001 过期后刷新并重连；显式「退出」仍调用 `/api/leave` 撤销会话并由服务端清除两个 Cookie。刷新强制重新连接 WebSocket，聊天记录仍不保留。
+- 限制：同一浏览器多标签页共享登录，后连接标签接管，旧页收到 4002 后提示刷新接管且不自动重连；30 天持久登录是管理员/访客口令级别的凭据，共享浏览器请取消勾选。多标签接管浏览器自动化和真实设备听感仍未验证。
+- 本地验证：`go vet ./...`、`go test ./...`、`npm ci`、`npm run build`、`tests/check.sh`、`tests/channels.mjs`、`npm test --prefix bridge/ts3` 全部通过。`session_cookie_test.go` 覆盖会话恢复、退出/失效清除、45 秒过期、Bearer 优先、纯 HTTP 与代理 Secure、直连信令 Cookie；`session_remember_test.go` 覆盖 30 天 Cookie 属性、关闭会话/服务重启后恢复同成员/偏好/权限、退出清除、凭据轮换失效、取消勾选清除和过期拒绝。`tests/channels.mjs` 增加默认勾选断言、`qz_remember` 属性、清除会话 Cookie 后用持久登录恢复同成员及退出同时清除两个 Cookie。
 
 ## 加入与语音连接 · 2026-12-14
 

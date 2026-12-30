@@ -67,7 +67,7 @@ const rows = computed(() => {
   walk(0, 0)
   return visible
 })
-const nickname = ref(''), password = ref(''), selected = ref(''), destination = ref(0)
+const nickname = ref(''), password = ref(''), rememberLogin = ref(true), selected = ref(''), destination = ref(0)
 const view=ref<'chat'|'members'|'links'>('chat'), channelDrawer=ref(false)
 const busy = ref(false), status = ref(''), target = computed(() => snapshot.value.members.find(m => m.id === selected.value))
 let token = '', cookieSession = false
@@ -107,7 +107,7 @@ function join() {
   if(snapshot.value.voice)try{audio()}catch{/* Allow text chat without Web Audio. */}
   return run(async () => {
     const name=nickname.value.trim()
-    const result = await request<{ token: string }>('join', { pref: preferenceID(), name, password: password.value })
+    const result = await request<{ token: string }>('join', { pref: preferenceID(), name, password: password.value, remember: rememberLogin.value })
     try{localStorage.setItem('quietzone.nickname',name)}catch{}
     token = result.token; password.value = ''; connectEvents(); await refresh()
   })
@@ -257,7 +257,7 @@ function connectEvents(){
    if(e.code===4001){
      token='';cookieSession=false;snapshot.value={channels:[],members:[],self:'',revision:0}
      status.value='登录已过期，请重新加入'
-     void refresh().catch(()=>{})
+     void (async()=>{try{await refresh();if(snapshot.value.self){status.value='';connectEvents()}}catch{}})()
    }else if(token||cookieSession){
      retry=window.setTimeout(connectEvents,delay)
      delay=Math.min(delay*2,8000)
@@ -898,7 +898,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
   <button v-if="me.admin&&snapshot.voice" :aria-pressed="view==='links'" @click="view='links'"><Network/>语音连接</button>
  </nav>
  <div class="member-details" v-show="!me||view==='members'">
- <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24" required placeholder="请输入昵称"></label><label>服务器或管理员口令（未设置可留空）<input type="password" v-model="password"></label><small v-if="snapshot.voice">加入后自动连接语音，首次使用请允许麦克风权限。</small><button class="primary" :disabled="busy||!validNickname">加入</button></form></template>
+ <template v-if="!me"><h1>连接服务器</h1><form @submit.prevent="join"><label>昵称<input v-model="nickname" maxlength="24" required placeholder="请输入昵称"></label><label>服务器或管理员口令（未设置可留空）<input type="password" v-model="password"></label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" v-model="rememberLogin" style="width:auto">在此浏览器保持登录 30 天</label><small v-if="snapshot.voice">加入后自动连接语音，首次使用请允许麦克风权限。</small><button class="primary" :disabled="busy||!validNickname">加入</button></form></template>
  <template v-else-if="target"><span class="label">成员详情</span><h1>{{target.name}}</h1><p>{{target.admin?'管理员':'访客'}} · {{snapshot.channels.find(c=>c.id===target?.channel)?.name}}</p>
  <p v-if="target.id!==me.id&&target.channel===me.channel&&active">{{routes.has(target.id)?'P2P 直连':'SFU 优先或等待音轨'}}</p>
  <button v-if="me && target.id!==me.id" @click="toggleLocalMute(target)"><Volume2 v-if="localMutes.has(target.id)"/><VolumeX v-else/>{{localMutes.has(target.id)?'取消本地静音':'本地静音'}}</button>
