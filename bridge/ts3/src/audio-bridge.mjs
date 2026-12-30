@@ -23,6 +23,12 @@ export class AudioBridge {
     this.publishers = new Map()
     this.speakerQueues = new Map()
     this.virtualByID = new Map()
+    // LiveKit restarts drop both observer and publisher rooms. Retry with backoff
+    // so a short outage recovers without hammering the signaling server forever.
+    this.observerRetryAt = 0
+    this.observerRetryCount = 0
+    this.publisherRetryAt = 0
+    this.publisherRetryCount = 0
   }
 
   activeChannels () {
@@ -52,10 +58,24 @@ export class AudioBridge {
     await this.syncObservers()
   }
 
+  dropChannelTracks (qzChannel) {
+    for (const [track, pending] of [...this.pendingWebTracks]) {
+      if (pending.qzChannel === qzChannel) this.pendingWebTracks.delete(track)
+    }
+    for (const state of [...this.webStreams.values()]) {
+      if (state.qzChannel === qzChannel) void this.stopWebTrack(state, true)
+    }
+  }
+
   async connectObserver (qzChannel) {
     const room = new Room()
     const observer = { qzChannel, room, identity: 'bridge-' + qzChannel + '-' + randomUUID().slice(0, 8) }
     this.observers.set(qzChannel, observer)
+    room.on(RoomEvent.Disconnected, () => {
+      if (this.observers.get(qzChannel) !== observer) return
+      this.observers.delete(qzChannel)
+      this.dropChannelTracks(qzChannel)
+    })
     room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
       if (this.stopped || this.observers.get(qzChannel) !== observer || track.kind !== TrackKind.KIND_AUDIO) return
       this.startWebTrack(track, participant.identity.split('-')[0], qzChannel)
@@ -81,7 +101,18 @@ export class AudioBridge {
     if (this.stopped || !this.started) return
     const active = new Set(this.activeChannels())
     for (const qzChannel of active) {
-      if (!this.observers.has(qzChannel)) await this.connectObserver(qzChannel)
+      if (this.observers.has(qzChannel)) continue
+      if (Date.now() < this.observerRetryAt) continue
+      try {
+        await this.connectObserver(qzChannel)
+        this.observerRetryCount = 0
+        this.observerRetryAt = 0
+      } catch (error) {
+        const delay = Math.min(1_000 * (2 ** this.observerRetryCount), 15_000)
+        this.observerRetryCount++
+        this.observerRetryAt = Date.now() + delay
+        throw error
+      }
     }
     for (const [qzChannel, observer] of [...this.observers]) {
       if (active.has(qzChannel)) continue
@@ -254,17 +285,25 @@ export class AudioBridge {
       publisher = undefined
     }
     if (!publisher) {
+      if (Date.now() < this.publisherRetryAt) return null
       publisher = { virtualId, channel: virtual.channel, closed: false, decoder: new OpusCodec(), source: null, track: null, room: null }
       publisher.ready = this.connectPublisher(publisher, virtual)
       this.publishers.set(virtualId, publisher)
     }
     try {
       await publisher.ready
+      this.publisherRetryCount = 0
+      this.publisherRetryAt = 0
       return publisher
     } catch (error) {
       if (this.publishers.get(virtualId) === publisher) this.publishers.delete(virtualId)
       publisher.decoder.close()
-      if (!this.stopped) this.log.error?.('TS3 LiveKit publisher connect failed:', error?.message || error)
+      if (!this.stopped) {
+        const delay = Math.min(1_000 * (2 ** this.publisherRetryCount), 15_000)
+        this.publisherRetryCount++
+        this.publisherRetryAt = Date.now() + delay
+        this.log.error?.('TS3 LiveKit publisher connect failed:', error?.message || error)
+      }
       return null
     }
   }
@@ -272,25 +311,41 @@ export class AudioBridge {
   async connectPublisher (publisher, virtual) {
     const room = new Room()
     publisher.room = room
-    await room.connect(this.livekitUrl, this.token(virtual.id + '-0', virtual.name, true, false, virtual.channel), {
-      autoSubscribe: false,
-      dynacast: false,
+    try {
+      await room.connect(this.livekitUrl, this.token(virtual.id + '-0', virtual.name, true, false, virtual.channel), {
+        autoSubscribe: false,
+        dynacast: false,
+      })
+      const source = new AudioSource(OPUS_RATE, OPUS_CHANNELS)
+      publisher.source = source
+      const track = LocalAudioTrack.createAudioTrack('microphone', source)
+      publisher.track = track
+      const options = new TrackPublishOptions()
+      options.source = TrackSource.SOURCE_MICROPHONE
+      await room.localParticipant.publishTrack(track, options)
+    } catch (error) {
+      await room.disconnect().catch(() => {})
+      throw error
+    }
+    room.on(RoomEvent.Disconnected, () => {
+      if (this.publishers.get(virtual.id) !== publisher) return
+      this.publishers.delete(virtual.id)
+      this.speakerQueues.delete(virtual.id)
+      void this.disposePublisher(publisher)
     })
-    const source = new AudioSource(OPUS_RATE, OPUS_CHANNELS)
-    publisher.source = source
-    const track = LocalAudioTrack.createAudioTrack('microphone', source)
-    publisher.track = track
-    const options = new TrackPublishOptions()
-    options.source = TrackSource.SOURCE_MICROPHONE
-    await room.localParticipant.publishTrack(track, options)
   }
 
   async closePublisher (virtualId) {
     const publisher = this.publishers.get(virtualId)
     if (!publisher) return
     this.publishers.delete(virtualId)
-    publisher.closed = true
     this.speakerQueues.delete(virtualId)
+    await this.disposePublisher(publisher)
+  }
+
+  async disposePublisher (publisher) {
+    if (publisher.closed) return
+    publisher.closed = true
     try { await publisher.ready } catch {}
     if (publisher.source) await publisher.source.close().catch(() => {})
     if (publisher.track) await publisher.track.close().catch(() => {})

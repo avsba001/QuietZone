@@ -251,6 +251,77 @@ jobs:
           fi
           exit $code
 
+  ts3-faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TS3_QUERY_PASSWORD: ts3-query-${{ github.run_id }}
+      TS3_CONTAINER: ts3-fault
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Install browser test dependencies and build assets
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Install bridge module
+        run: npm ci --prefix bridge/ts3 --no-audit --no-fund
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium --only-shell
+      - name: Download LiveKit server
+        run: |
+          curl --retry 3 -fsSL https://github.com/livekit/livekit/releases/download/v1.9.9/livekit_1.9.9_linux_amd64.tar.gz -o /tmp/livekit.tgz
+          echo 'd83737022884aa4ec401377529c2a6a4a68ddc1ea29ed2b266172057c3081a88  /tmp/livekit.tgz' | sha256sum -c -
+          tar xzf /tmp/livekit.tgz -C /tmp livekit-server
+      - name: Build QuietZone test server
+        run: go build -o "$RUNNER_TEMP/quietzone-faults" ./cmd/quietzone
+      - name: Start isolated TeamSpeak container
+        run: |
+          docker run -d --name ts3-fault \
+            -e TS3SERVER_LICENSE=accept \
+            -e TS3SERVER_SERVERADMIN_PASSWORD="$TS3_QUERY_PASSWORD" \
+            -e TS3SERVER_QUERY_PROTOCOLS=raw \
+            -e TS3SERVER_QUERY_IP=0.0.0.0 \
+            -e TS3SERVER_QUERY_PORT=10011 \
+            -p 127.0.0.1:19987:9987/udp \
+            -p 127.0.0.1:19011:10011 \
+            teamspeak:3.13.9@sha256:88335936d0969ffb7182c292f72319167db3722770a8db0c175b4e6fb8bc03ad
+          for i in $(seq 1 60); do
+            if (echo > /dev/tcp/127.0.0.1/19011) >/dev/null 2>&1; then sleep 4; exit 0; fi
+            sleep 0.5
+          done
+          docker logs ts3-fault
+          exit 1
+      - name: Run TS3 fault matrix
+        env:
+          TS3_ADDR: 127.0.0.1:19987
+          TS3_QUERY_PORT: "19011"
+          TS3_QUERY_PASSWORD: ${{ env.TS3_QUERY_PASSWORD }}
+          TS3_CONTAINER: ${{ env.TS3_CONTAINER }}
+          QUIETZONE_BIN: ${{ runner.temp }}/quietzone-faults
+          LIVEKIT_BIN: /tmp/livekit-server
+        run: |
+          log="$RUNNER_TEMP/ts3-faults.log"
+          set +e
+          node bridge/ts3/test/faults.integration.mjs > "$log" 2>&1
+          code=$?
+          cat "$log"
+          if [ $code -ne 0 ]; then
+            echo "::error title=TS3 fault matrix::$(tail -c 3500 "$log" | tr '\n' ' ' | sed 's/%/%25/g')"
+          fi
+          exit $code
+      - name: Dump TS3 container logs on failure
+        if: failure()
+        run: docker logs --tail 80 ts3-fault || true
+      - name: Stop isolated TS3 container
+        if: always()
+        run: docker rm -f ts3-fault || true
+
   ts3-compose:
     runs-on: ubuntu-latest
     timeout-minutes: 15

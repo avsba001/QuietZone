@@ -5,6 +5,9 @@ import { QueryClient, tcpQuery } from '@honeybbq/teamspeak/query'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const timeout = () => AbortSignal.timeout(15_000)
+// Query operations must survive a TS3 process restart. Slow jittered retries avoid
+// piling onto the instance while it is still booting or rate-limiting queries.
+const reconnect = { backoff: { initialDelayMs: 1_500, maxDelayMs: 20_000, factor: 2, jitter: 0.3, maxAttempts: 0 } }
 
 function pacedQuery ({ minIntervalMs = 400, retries = 2 } = {}) {
   let nextAt = 0
@@ -48,6 +51,7 @@ export class TeamspeakQuery {
       transport: tcpQuery({ host: this.host, port: this.port, login: { name: this.username, password: this.password } }),
       server: { id: this.serverId },
       lineMiddleware: [pacedQuery()],
+      reconnect,
     })
     await client.connect({ signal: timeout() })
     this.client = client

@@ -3,6 +3,10 @@ import { Client } from '@honeybbq/teamspeak/client'
 import { bridgeNickname } from './names.mjs'
 
 const timeout = () => AbortSignal.timeout(15_000)
+// TS3 voice identities reconnect after a server restart instead of leaving the
+// bridge with dead clients. Start slow with jitter so several bridged web members
+// do not reconnect in one burst and trigger the server's antiflood ban (3329).
+const reconnect = { backoff: { initialDelayMs: 4_000, maxDelayMs: 60_000, factor: 2, jitter: 0.3, maxAttempts: 0 } }
 
 export class TeamspeakGateway {
   constructor ({ address, identityStore, serverPassword = '', defaultChannel = '' }) {
@@ -16,6 +20,7 @@ export class TeamspeakGateway {
     const client = new Client(this.identityStore.getOrCreate(memberId), this.address, bridgeNickname(name), {
       ...(this.serverPassword ? { serverPassword: this.serverPassword } : {}),
       ...(this.defaultChannel ? { defaultChannel: this.defaultChannel } : {}),
+      reconnect,
     })
     try {
       await client.connect({ signal: timeout() })
