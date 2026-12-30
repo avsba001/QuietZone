@@ -1,5 +1,19 @@
 # 验证进度 · 2026-12-30
 
+## 2026-12-30 · 30 天记住登录（持久 Cookie）
+
+- 用户需求：管理员权限主要用于修改音质等设置，希望登录状态长期保持，例如 30 天。
+- 实现（commit `c2577e4`，分支 `feat/remember-login-30d`，已合并 main）：
+  - 登录表单新增默认勾选的「在此浏览器保持登录 30 天」；`/api/join` 收到 `remember=true` 时另设 `qz_remember`：`HttpOnly`、`SameSite=Strict`、`Path=/`、HTTPS 下 `Secure`、`Max-Age` 30 天。未勾选不设置并清除旧持久登录。
+  - SQLite 新增 `login_tokens(digest, member_id, name, admin, pref, credential, expires)`；只保存随机令牌的 SHA-256、成员 ID/昵称/权限/偏好和凭据指纹，不保存口令。`credential` 绑定当前 `QZ_ADMIN` 或 `QZ_PIN`，修改口令会使旧持久登录失效。
+  - 无有效内存会话的 `/api/tree` 调用 `restoreRememberLogin`：有效 Cookie 会复用同 member ID 的在线会话，或新建同 ID/名称/角色/偏好会话并签发新的 `qz_session`；因此关闭浏览器、45 秒内存会话过期或 QuietZone 重启后，30 天内重新打开页面会自动恢复同一成员和权限。30 天从登录时固定计算，重新加入可续期。
+  - 事件连接遇 4001 过期时刷新 `/api/tree`，若持久登录恢复出 `self` 则重新连接事件；`/api/leave` 即使没有内存会话也可调用，删除 `login_tokens` 对应记录并清除 `qz_session` 与 `qz_remember`。
+- 本地验证：`go vet ./...`、`go test ./...`、`npm ci`、`npm run build`、`bash tests/check.sh`、`node tests/channels.mjs`、`npm test --prefix bridge/ts3`（14 pass/5 skipped）全部通过。`session_remember_test.go` 覆盖 30 天 Cookie 属性、内存会话过期后恢复、SQLite 重启后恢复同成员/管理员/偏好、退出清除 DB 与两 Cookie、管理员口令轮换失效、取消勾选清除、过期拒绝；`tests/channels.mjs` 增加默认勾选、`qz_remember` 属性、仅删除 `qz_session` 后通过持久 Cookie 恢复同成员及退出清除两 Cookie。
+- CI/发布：main 容器 run [52664605852](https://github.com/avsba001/QuietZone/actions/runs/52664605852) 与 TS3 run [52664605904](https://github.com/avsba001/QuietZone/actions/runs/52664605904) 成功；GHCR `sha-c2577e4ed3a2eec7ef4744a1b937991eb3c2bcdd` 发布：`quietzone` digest `sha256:72230dc84b102110fb3dbf5581ffc9b67d589e9e9add6bba65fdcc194742e45d`，`quietzone-ts3-bridge` digest `sha256:8dfe9e0e3abf441ad9a05155f3ca8c760b122bd43e35e73c48829c599f645bce`，`latest` 已同步。
+- 正式测试实例：确认无在线成员后经 `ghcr.nju.edu.cn` 拉取并核对 digest；备份 `/opt/quietzone/backups/before-remember-login-release.Outd7L`（SQLite integrity ok、SHA256SUMS 通过）；`.env` 两个 tag 设为 `sha-c2577e4…` 后 `up -d`；`lab`/`ts3-bridge` 重建，`sfu`/`stun` 容器 ID 未变；启动瞬间 bridge 仍出现一次 `ECONNREFUSED 127.0.0.1:19011`。
+- 正式 HTTPS 验证（Playwright，fake mic）：登录默认勾选；`qz_remember` 为 HttpOnly=true、Secure=true、SameSite=Strict、Path=/、30 天；关闭页面等待 47 秒使 45 秒内存会话过期后重新打开页面，自动恢复同一管理员成员（`admin:true`）与偏好、签发新 `qz_session`，刷新后聊天 WebSocket Cookie 鉴权正常；点击退出后 `qz_session` 与 `qz_remember` 均清除、登录表单出现；测试后 5 服务 running、4 频道映射一致、成员 0、`check.sh` 退出 0、备份 SHA256SUMS 通过。
+- 限制/未验证：30 天固定从登录计算，不做每次请求滑动续期；同一浏览器多标签共享登录且只保留一个活动事件连接，后连接接管，多标签浏览器自动化未单独覆盖；共享浏览器上 30 天管理员凭据需谨慎，可取消勾选；真实设备听感/延迟仍未人工验收。
+
 ## 2026-12-30 · 登录 Cookie：刷新网页保持登录
 
 - 需求：用户要求新增 cookies，刷新网页不再掉登录。
