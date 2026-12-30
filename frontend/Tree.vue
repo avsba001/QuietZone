@@ -27,7 +27,7 @@ watch(announce,on=>{announcer.enabled=on})
 const snapshot=computed<Snapshot>({
  get:()=>state.value,
  set:next=>{
-   if(next.self&&(!token||(state.value.self&&next.self!==state.value.self)))return
+   if(next.self&&(!(token||cookieSession)||(state.value.self&&next.self!==state.value.self)))return
    if(next.self!==state.value.self||next.revision>=state.value.revision)state.value=next
  }
 })
@@ -70,7 +70,7 @@ const rows = computed(() => {
 const nickname = ref(''), password = ref(''), selected = ref(''), destination = ref(0)
 const view=ref<'chat'|'members'|'links'>('chat'), channelDrawer=ref(false)
 const busy = ref(false), status = ref(''), target = computed(() => snapshot.value.members.find(m => m.id === selected.value))
-let token = ''
+let token = '', cookieSession = false
 async function request<T>(endpoint: string, body?: object): Promise<T> {
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   if (body) headers['Content-Type'] = 'application/json'
@@ -79,8 +79,10 @@ async function request<T>(endpoint: string, body?: object): Promise<T> {
   return res.status === 204 ? undefined as T : res.json()
 }
 async function refresh() {
-  snapshot.value = await request<Snapshot>('tree')
-  if (!snapshot.value.self) token = ''
+  const next = await request<Snapshot>('tree')
+  if (next.self) cookieSession = true
+  else { token = ''; cookieSession = false }
+  snapshot.value = next
 }
 async function run(task: () => Promise<void>) {
   if (busy.value) return
@@ -153,7 +155,7 @@ function submitAccess() {
 }
 
 function move() { return run(async () => { if (target.value && destination.value) snapshot.value = await request<Snapshot>('move', { member: selected.value, channel: destination.value }) }) }
-function leave() { return run(async () => { await request('leave', {}); closeEvents(); token = ''; selected.value = ''; snapshot.value={channels:[],members:[],self:'',revision:0}; await refresh() }) }
+function leave() { return run(async () => { await request('leave', {}); closeEvents(); token = ''; cookieSession = false; selected.value = ''; snapshot.value={channels:[],members:[],self:'',revision:0}; await refresh() }) }
 const editing=ref(0), editError=ref('')
 function closeTools(){
   editing.value=0
@@ -223,7 +225,7 @@ function closeEvents(){
 }
 function connectEvents(){
  closeEvents()
- if(!token)return
+ if(!token&&!cookieSession)return
  const ws=socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/events')
  ws.onopen=()=>{if(socket===ws){ws.send(JSON.stringify({token}));sendMute()}}
  ws.onmessage=e=>{
@@ -247,17 +249,22 @@ function connectEvents(){
    if(socket!==ws)return
    if(sendingChat.value)chatError.value='连接中断，发送结果未知，未自动重发'
    closeEvents()
+   if(e.code===4002){
+     status.value='此登录已在另一个标签页打开，请刷新本页接管'
+     hangup()
+     return
+   }
    if(e.code===4001){
-     token='';snapshot.value={channels:[],members:[],self:'',revision:0}
+     token='';cookieSession=false;snapshot.value={channels:[],members:[],self:'',revision:0}
      status.value='登录已过期，请重新加入'
      void refresh().catch(()=>{})
-   }else if(token){
+   }else if(token||cookieSession){
      retry=window.setTimeout(connectEvents,delay)
      delay=Math.min(delay*2,8000)
    }
  }
 }
-onMounted(()=>{void run(refresh)})
+onMounted(()=>{void run(async()=>{await refresh();if(snapshot.value.self)connectEvents()})})
 onUnmounted(closeEvents)
 function sendChat(image=''){
  const sender=me.value,text=image?'':draft.value.trim()
@@ -677,12 +684,9 @@ watch([
 function exitPage(){
  hangup()
  closeEvents()
- if(token){
-   void fetch('/api/leave',{method:'POST',keepalive:true,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}'}).catch(()=>{})
-   token=''
- }
- snapshot.value={channels:[],members:[],self:'',revision:0}
- chatMessages.value=[]
+ // Keep the server session and HttpOnly cookie on pagehide so a refresh can
+ // resume the same login. The explicit 退出 action still sends /api/leave,
+ // revokes the session and clears the cookie.
 }
 onMounted(()=>window.addEventListener('pagehide',exitPage))
 onUnmounted(()=>{window.removeEventListener('pagehide',exitPage);hangup()})

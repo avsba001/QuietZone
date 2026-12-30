@@ -153,8 +153,11 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	defer a.Unlock()
 	now := time.Now()
 	a.expire(now)
-	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	key, fromCookie := sessionRequestToken(r)
 	self := a.sessions[key]
+	if self == nil && fromCookie && r.URL.Path != "/api/join" {
+		clearSessionCookie(w, r)
+	}
 	if self != nil && r.URL.Path != "/api/voice-links" {
 		self.seen = now
 	}
@@ -272,6 +275,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		a.sessions[key] = self
+		setSessionCookie(w, r, key)
 		a.notify()
 		json.NewEncoder(w).Encode(map[string]string{"token": key})
 		return
@@ -304,6 +308,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.URL.Path == "/api/leave" {
 			a.removeSession(key, self)
+			clearSessionCookie(w, r)
 			a.notify()
 			w.WriteHeader(204)
 			return

@@ -193,6 +193,10 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin required", 403)
 		return
 	}
+	cookieToken := ""
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		cookieToken = c.Value
+	}
 	up := websocket.Upgrader{}
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {
@@ -205,15 +209,20 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 	if ws.ReadJSON(&hello) != nil {
 		return
 	}
+	key := hello.Token
+	if key == "" {
+		key = cookieToken
+	}
 	c := &liveSocket{ws, make(chan []byte, 12), make(chan struct{})}
 	a.Lock()
-	s := a.sessions[hello.Token]
+	s := a.sessions[key]
 	if s == nil || time.Since(s.seen) > 45*time.Second {
 		a.Unlock()
 		ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "expired"), time.Now().Add(time.Second))
 		return
 	}
 	if s.live != nil {
+		_ = s.live.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4002, "replaced"), time.Now().Add(time.Second))
 		s.live.ws.Close()
 	}
 	s.live = c
@@ -244,7 +253,7 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 		if ws.ReadJSON(&msg) != nil {
 			return
 		}
-		if problem := a.relay(hello.Token, c, msg); problem != "" {
+		if problem := a.relay(key, c, msg); problem != "" {
 			b, _ := json.Marshal(map[string]string{"error": problem})
 			c.send(b)
 		}

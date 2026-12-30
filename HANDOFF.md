@@ -79,6 +79,14 @@ Go 服务和 Vue 频道树是唯一应用入口。frontend/room.css 仍由 tree.
 
 图片策略由管理员通过 /api/images 修改，SQLite chat_settings 只保存全局开关。frontend/chat.ts 负责浏览器图片转换，Tree.vue 只在内存保留消息。严禁把正文、图片、首帧令牌写入日志或存储。
 
+## 登录 Cookie 与刷新恢复 · 2026-12-30
+
+- `/api/join` 返回 JSON token 的同时设置 `qz_session` 会话 Cookie：`HttpOnly`、`SameSite=Strict`、`Path=/`；在 HTTPS 直连或可信反向代理 `X-Forwarded-Proto: https` 时带 `Secure`，无 `Max-Age`（浏览器会话 Cookie）。Cookie 只存随机令牌，不存口令。
+- REST（`/api/*`）、`/api/events` 与 `/api/direct` 都接受 Cookie 鉴权；`Authorization: Bearer` 仍优先，兼容旧客户端。事件 WebSocket 首帧发送空 token 时回退 Cookie；同会话被新 WebSocket 接管时旧连接收到关闭码 4002。
+- `frontend/Tree.vue`：`refresh()` 通过 Cookie 返回的 `self` 恢复登录；首次挂载发现会话后连接事件；`pagehide` 只断开语音/事件，不再调用 `/api/leave`；显式「退出」仍调用 `/api/leave` 撤销会话并由服务端清除 Cookie。刷新强制重新连接 WebSocket，聊天记录仍不保留。
+- 失效/过期的 Cookie 会在非 `/api/join` 的 API 请求中清除。会话仍由现有 45 秒无活动过期与内存会话约束：关闭页面超过约 45 秒、关闭浏览器、QuietZone 重启或会话过期后要重新加入。多标签页共享登录；后连接标签接管，旧页收到 4002 后提示刷新接管且不自动重连。
+- 本地验证：`go test ./...`、`go vet ./...`、`npm ci`、`npm run build`、`tests/check.sh`、`tests/channels.mjs`、`npm test --prefix bridge/ts3` 全部通过。`tests/channels.mjs` 覆盖 Cookie 属性（HttpOnly/SameSite/Path）、刷新自动恢复同一成员和频道、刷新后 Cookie 鉴权的事件/聊天、显式退出清除 Cookie、聊天记录刷新清空以及频道密码记忆。`session_cookie_test.go` 覆盖恢复、退出/失效清除、45 秒过期、Bearer 优先、纯 HTTP 与反向代理 Secure，以及直连信令 Cookie 鉴权。
+
 ## 加入与语音连接 · 2026-12-14
 
 前端和 /api/join 都要求非空昵称。语音服务可用时，首次登录及频道 ID 改变自动连接，保留静音和管理员闭麦。主动断开后，同频道状态更新与设置修改不恢复连接。tests/media.mjs 的管理员测试路径同时检查首次自动连接及断开后换频道自动连接。

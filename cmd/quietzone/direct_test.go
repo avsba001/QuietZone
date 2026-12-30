@@ -64,3 +64,35 @@ func TestDirectPolicy(t *testing.T) {
 		t.Fatal("global policy ignored")
 	}
 }
+
+func TestDirectSignalAcceptsSessionCookie(t *testing.T) {
+	t.Setenv("QUIETZONE_DISABLE_P2P", "")
+	a := &app{sessions: map[string]*session{}, media: &mediaConfig{}}
+	key := randomID()
+	a.sessions[key] = &session{member: member{ID: randomID(), Channel: 1}, seen: time.Now()}
+	server := httptest.NewServer(http.HandlerFunc(a.directSignal))
+	defer server.Close()
+	dialer := websocket.Dialer{}
+	header := http.Header{"Origin": {server.URL}, "User-Agent": {"Desktop"}, "Cookie": {sessionCookieName + "=" + key}}
+	c, _, err := dialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.WriteJSON(map[string]any{"token": "", "channel": 1}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		a.Lock()
+		attached := a.sessions[key].direct != nil
+		a.Unlock()
+		if attached {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cookie-authenticated direct socket was not attached")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

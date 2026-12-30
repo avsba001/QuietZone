@@ -61,6 +61,14 @@ try {
     await expect(page.locator('footer strong')).toHaveText('大厅')
   }
   for(const page of [admin,guest])await expect(page).toHaveTitle('quietzone 频道树')
+  for(const page of [admin,guest]){
+    const session=(await page.context().cookies()).find(cookie=>cookie.name==='qz_session')
+    expect(session).toBeTruthy()
+    expect(session.httpOnly).toBe(true)
+    expect(session.sameSite).toBe('Strict')
+    expect(session.path).toBe('/')
+    expect(await page.evaluate(()=>document.cookie)).not.toContain('qz_session')
+  }
   await expect.poll(()=>admin.evaluate(()=>window.__spoken)).toContainEqual({text:'Guest 进入频道',lang:'zh-CN'})
   expect(await guest.evaluate(()=>window.__spoken)).toEqual([])
   await guest.getByRole('button',{name:'设置'}).click()
@@ -216,6 +224,7 @@ try {
   await admin.evaluate(()=>window.__spoken=[])
   await guest.getByText('退出',{exact:true}).click()
   await expect(admin.locator('.tree-member')).toHaveCount(1)
+  await expect.poll(async()=>(await guest.context().cookies()).some(cookie=>cookie.name==='qz_session')).toBe(false)
   await expect.poll(()=>admin.evaluate(()=>window.__spoken)).toContainEqual({text:'Guest 离开频道',lang:'zh-CN'})
   await guest.getByLabel('昵称').fill('Renamed')
   await guest.getByText('加入',{exact:true}).click()
@@ -226,12 +235,22 @@ try {
   await draft(guest).press('Enter')
   await expect(chat(guest)).toContainText('刷新即清空')
   await guest.reload()
+  await expect(guest.locator('footer strong')).toHaveText('大厅')
+  await expect(admin.locator('.tree-member')).toHaveCount(2)
+  await expect(guest.getByRole('button',{name:'加入',exact:true})).toHaveCount(0)
+  await expect(chat(guest).locator('article')).toHaveCount(0)
+  // The reloaded page authenticated its chat WebSocket with the browser cookie.
+  await expect.poll(()=>guest.evaluate(()=>window.events?.readyState)).toBe(1)
+  await guest.waitForTimeout(1050)
+  await draft(guest).fill('刷新后仍在线')
+  await draft(guest).press('Enter')
+  await expect(chat(admin)).toContainText('刷新后仍在线')
+  // Explicit 退出 still clears the cookie and requires re-joining.
+  await guest.getByText('退出',{exact:true}).click()
   await expect(admin.locator('.tree-member')).toHaveCount(1)
-  await expect(guest.getByLabel('昵称')).toHaveValue('Renamed')
   await guest.getByLabel('昵称').fill('Reloaded')
   await guest.getByText('加入',{exact:true}).click()
   await expect(guest.locator('footer strong')).toHaveText('大厅')
-  await expect(chat(guest).locator('article')).toHaveCount(0)
   // Route synthetic SFU and direct players through the normal output-device watcher.
   const ownerRow = guest.locator('.tree-member').filter({hasText:'Owner'})
   await guest.locator('.tree-member').filter({hasText:'Reloaded'}).click({button:'right'})
@@ -291,6 +310,10 @@ try {
   await expect(guest.locator('footer strong')).toHaveText('休息区')
   expect(await guest.evaluate(()=>JSON.stringify(localStorage)+JSON.stringify(sessionStorage))).not.toContain(roomPassword)
   await guest.reload()
+  await expect(guest.locator('footer strong')).toHaveText('休息区')
+  await expect(admin.locator('.tree-member')).toHaveCount(2)
+  // Explicit logout drops the login session but keeps the 180-day channel access cookie.
+  await guest.getByText('退出',{exact:true}).click()
   await expect(admin.locator('.tree-member')).toHaveCount(1)
   await guest.getByText('加入',{exact:true}).click()
   await expect(guest.locator('footer strong')).toHaveText('大厅')

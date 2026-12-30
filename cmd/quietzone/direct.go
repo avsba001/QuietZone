@@ -53,6 +53,10 @@ func (a *app) directSignal(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "SFU only", 403)
 		return
 	}
+	cookieToken := ""
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		cookieToken = c.Value
+	}
 	up := websocket.Upgrader{HandshakeTimeout: 5 * time.Second}
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {
@@ -68,8 +72,12 @@ func (a *app) directSignal(w http.ResponseWriter, r *http.Request) {
 	if ws.ReadJSON(&hello) != nil {
 		return
 	}
+	key := hello.Token
+	if key == "" {
+		key = cookieToken
+	}
 	a.Lock()
-	s := a.sessions[hello.Token]
+	s := a.sessions[key]
 	if s == nil || s.mobile || s.Blocked || s.Forced || s.Channel != hello.Channel || time.Since(s.seen) > 45*time.Second {
 		a.Unlock()
 		return
