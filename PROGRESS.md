@@ -1,5 +1,22 @@
 # 验证进度 · 2026-12-31
 
+## 2026-12-31 · SFU 转发链路诊断与纯 SFU 连线默认显示
+
+- 需求补充：2 个经 SFU 转发的用户，在管理员「语音连接」界面点击连线也要看到诊断信息。
+- 实现（commit `322c934`、`a0686f5`，分支 `feat/sfu-link-diagnostics`、`fix/sfu-links-visible`，均已合并 main）：
+  - 新增 `frontend/link-stats.ts`，统一统计摘要：候选对选中项的 RTT/候选类型/协议、inbound-rtp 的抖动/丢包率/接收码率（按流保存上次字节数与时间）；`direct.ts` 改为复用它，P2P 行为不变。
+  - 新增 `frontend/sfu-stats.ts`：每个接收端读取 LiveKit subscriber PC 的 `getStats()` 获取到 SFU 的 RTT 与候选路径，读取每个对端远端音轨的 `getRTCStatsReport()` 获取该方向抖动/丢包率/接收码率；逐对端输出，按音轨 sid 保存码率基线。明确这些是客户端↔SFU 两段链路的指标，不是端到端 A↔B 测量。
+  - `Tree.vue` 对 `route:'sfu'` 附带 SFU 诊断；`VoiceLinks.vue` 在 P2P 显示「直连诊断」，SFU 显示「SFU 诊断」并注明 RTT/候选路径为接收端到 SFU；混合路径按方向显示。频道没有任何直连/混用连线时自动显示纯 SFU 连线；有直连时仍可勾选「显示全部 SFU」或点击成员查看。
+  - 服务端 `link_report.go` 现在对 p2p 与 sfu 都保留清洗后的 `diag`，未解析路径（空 route）丢弃；范围/枚举校验不变。
+  - `tests/media.mjs` 增加 SFU 回退后诊断卡断言；`link_report_test.go` 改为验证 SFU 诊断保留、未解析路径诊断清除；README 更新 P2P/SFU 诊断说明。
+- 本地验证：`go test ./...`、`npm run build`、`tests/channels.mjs` 通过；本地 Windows `tests/media.mjs` 仍在基线音频断言超时（LiveKit Windows 环境），改由容器 CI 运行真实媒体测试。
+- CI：`322c934` 容器 run [52882863352](https://github.com/avsba001/QuietZone/actions/runs/52882863352)、TS3 run [52882863241](https://github.com/avsba001/QuietZone/actions/runs/52882863241) 成功；`a0686f5` 容器 run [52884000204](https://github.com/avsba001/QuietZone/actions/runs/52884000204)、TS3 run [52884000233](https://github.com/avsba001/QuietZone/actions/runs/52884000233) 成功；两次容器 `test`/`channels`/`publish` 均成功。
+- GHCR 镜像：`sha-322c9342934c8b69dd5f9de4feb04ed7a3bff46d`（quietzone `sha256:291b9b3faae0fe7938c36c595f66a3ff6cfdbc91d84ea3bc8684be9304862dab`、bridge `sha256:38be99b0adc9e188226dc2cd3708d76f5f62701315e943be26ae15599fc161b3`）；`sha-a0686f59e917ece2384e60c4477d9bc7434eeeee`（quietzone `sha256:c110d4c5a7240356ddad965b6b802e4749b949940384f4a9a57a340ce7ede918`、bridge `sha256:a12f6791edaaa5eba0fe13e3884e4103a1f1e4b82c0e6ce56628d969a46bf303`）；`latest` 同步。
+- 正式测试实例：先部署 `322c934`，备份 `/opt/quietzone/backups/before-sfu-diagnostics-release.ez3M66`；确认 SFU 诊断可用（勾选显示全部 SFU 后点击连线：RTT 23/27 ms、抖动 3.0 ms、丢包 0.0%、接收码率 77/71 kbps、候选路径 `prflx ↔ host · TCP` 与 `srflx ↔ prflx · UDP`），但发现纯 SFU 场景连线默认隐藏。随后部署 `a0686f5`，备份 `/opt/quietzone/backups/before-sfu-visible-release.zY6RLn`。
+- 正式 HTTPS 最终验证（fake mic，两页面均禁用 P2P）：不勾选「显示全部 SFU」即可见纯 SFU 连线；点击后两方向显示 RTT 26/24 ms、抖动 3.0 ms、丢包率 0.0%、接收码率 79/66 kbps、候选路径 `prflx ↔ host · TCP` 与 `srflx ↔ prflx · UDP`。同版本 P2P 回归：点击直连线显示 RTT 1/`<1` ms、抖动 3.0/2.0 ms、丢包率 0.0%、码率 28/28 kbps、`host ↔ host · UDP`。
+- 测试后检查：5 服务 running、QZ 成员 0、`check.sh` 退出 0、两个新备份 SHA256SUMS 通过。当前正式实例运行 `sha-a0686f5…`。
+- 限制/后续：SFU 指标的 RTT/候选路径仅代表接收端到 SFU 的一段链路，不是端到端 A↔B 延迟，也不包含 SFU 内部转发耗时；抖动/丢包/接收码率来自该方向远端音轨的接收端统计；首轮采样接收码率可能短暂为 `—`（约 2 秒后出现）；依赖 LiveKit 客户端私有 `room.engine.pcManager`（当前固定 2.26.3，升级需回归）；混合路径中的纯 SFU 连线仍需勾选显示或点击成员查看。SFU 内部监控、抓包、历史趋势不在本次范围。
+
 ## 2026-12-31 · 管理员语音连接：点击直连线显示网络诊断
 
 - 需求：下阶段网络诊断；在管理员「语音连接」界面点击两人之间的直连线时显示诊断信息。
@@ -14,7 +31,7 @@
 - 正式测试实例：确认无在线成员后经 `ghcr.nju.edu.cn` 拉取并核对 digest；备份 `/opt/quietzone/backups/before-voice-diagnostics-release.AdYf77`（SQLite integrity ok、SHA256SUMS 通过）；`.env` 两个 tag 设为 `sha-7668b06…` 后 `up -d`；`lab`/`ts3-bridge` 重建，`sfu`/`stun` 容器 ID 未变；启动瞬间 bridge 出现 `ECONNREFUSED 127.0.0.1:19011` 后恢复。
 - 正式 HTTPS 验证（Playwright，fake mic，2 个页面 P2P 直连）：管理员点击「语音连接」并点击 P2P 直连线后，两方向诊断卡均显示；实测 `Diag A 接收 Diag B` 与 `Diag B 接收 Diag A` 各显示 RTT `<1 ms`/`1 ms`、抖动 `3.0 ms`、丢包率 `0.0%`、接收码率 `30 kbps`、候选路径 `host ↔ host · UDP`。首轮采样时接收码率可能短暂为 `—`，下一次 2 秒刷新后出现。
 - 测试后：5 服务 running，成员已清零，4 频道映射一致，`check.sh` 退出 0，备份 SHA256SUMS 通过。
-- 限制/后续：诊断仅针对 P2P 直连方向，数据来自各端浏览器 WebRTC 统计且依赖浏览器实现；SFU/混合路径不显示这些指标。仅管理员可见，报告 8 秒无更新即不展示；不记录历史、不做抓包或主动测速。多标签接管和真实设备听感仍未单独验证。
+- 限制/后续（该版本仅 P2P，SFU 转发诊断随后补齐，见上一节）：数据来自各端浏览器 WebRTC 统计且依赖浏览器实现；SFU/混合路径当时不显示这些指标。仅管理员可见，报告 8 秒无更新即不展示；不记录历史、不做抓包或主动测速。多标签接管和真实设备听感仍未单独验证。
 
 ## 2026-12-30 · 30 天记住登录（持久 Cookie）
 
