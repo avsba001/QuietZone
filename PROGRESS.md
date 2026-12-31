@@ -1,4 +1,20 @@
-# 验证进度 · 2026-12-30
+# 验证进度 · 2026-12-31
+
+## 2026-12-31 · 管理员语音连接：点击直连线显示网络诊断
+
+- 需求：下阶段网络诊断；在管理员「语音连接」界面点击两人之间的直连线时显示诊断信息。
+- 实现（commit `7668b06`，分支 `feat/voice-link-diagnostics`，已合并 main）：
+  - `frontend/direct.ts` 为每个直连 `RTCPeerConnection` 保存链接，在连接成功后及每 2 秒调用 `getStats()`，提取：候选对 RTT（或 remote-inbound RTT）、inbound-rtp 抖动/丢包率/接收码率（按相邻采样增量计算）、候选对本地/远端候选类型（host/srflx/prflx/relay）和协议（udp/tcp），写入 `directDiagnostics`；直连关闭或 stop 时清理。
+  - `Tree.vue` 仅在 `route:'p2p'` 时把该对端的 `diag` 附在 `/api/voice-links` 报告中；SFU/尝试中不附带。
+  - `link_report.go` 为 `linkDirection` 增加 `diag`；`cleanLinkDiagnostics` 只保留 p2p 方向的诊断，数值范围校验 RTT/抖动 0–600000ms、丢包 0–100%、码率 0–100000kbps，候选类型/协议白名单，非法字段或非 p2p 的 diag 丢弃；管理员才会收到汇总。
+  - `VoiceLinks.vue` 点击连线后的详情标题在 P2P 模式显示「直连诊断 · 每 2 秒刷新」，按两个方向分别显示往返延迟、抖动、丢包率、接收码率、候选路径；保留原有「X 接收 Y」与声音检测文字。SFU/混合路径仍显示路径/收音状态并提示网络指标仅来自 P2P 直连。
+  - `tests/media.mjs` 在真实 P2P 场景点击直连线后断言「直连诊断」、两方向诊断卡及数值；`link_report_test.go` 覆盖有效 diag 保留、SFU diag 丢弃、越界/非法候选与协议清洗。
+- 本地验证：`go vet ./...`、`go test ./...`、`npm ci`、`npm run build`、`tests/channels.mjs`、`tests/check.sh`、`npm test --prefix bridge/ts3` 通过。本地 Windows 运行 `tests/media.mjs` 时 LiveKit Windows 版已启动，但在基线音频播放断言处超时，未完成诊断 UI 本地验证；容器 CI 的 `tests/media.mjs`（含新诊断断言）已通过。
+- CI/发布：main 容器 run [52880933189](https://github.com/avsba001/QuietZone/actions/runs/52880933189) 与 TS3 run [52880933186](https://github.com/avsba001/QuietZone/actions/runs/52880933186) 成功；GHCR `sha-7668b06a523273d0a4322f2f80f472b23ee9b48b` 发布：`quietzone` digest `sha256:fed340be5c1a427116e88a2f64dd20207260353555c00092f65b6980af4abc7f`，`quietzone-ts3-bridge` digest `sha256:8628d641effcf8d6c875f0290d87e5731a39c830bde94cb9140cbdd48e6724ce`，`latest` 已同步。
+- 正式测试实例：确认无在线成员后经 `ghcr.nju.edu.cn` 拉取并核对 digest；备份 `/opt/quietzone/backups/before-voice-diagnostics-release.AdYf77`（SQLite integrity ok、SHA256SUMS 通过）；`.env` 两个 tag 设为 `sha-7668b06…` 后 `up -d`；`lab`/`ts3-bridge` 重建，`sfu`/`stun` 容器 ID 未变；启动瞬间 bridge 出现 `ECONNREFUSED 127.0.0.1:19011` 后恢复。
+- 正式 HTTPS 验证（Playwright，fake mic，2 个页面 P2P 直连）：管理员点击「语音连接」并点击 P2P 直连线后，两方向诊断卡均显示；实测 `Diag A 接收 Diag B` 与 `Diag B 接收 Diag A` 各显示 RTT `<1 ms`/`1 ms`、抖动 `3.0 ms`、丢包率 `0.0%`、接收码率 `30 kbps`、候选路径 `host ↔ host · UDP`。首轮采样时接收码率可能短暂为 `—`，下一次 2 秒刷新后出现。
+- 测试后：5 服务 running，成员已清零，4 频道映射一致，`check.sh` 退出 0，备份 SHA256SUMS 通过。
+- 限制/后续：诊断仅针对 P2P 直连方向，数据来自各端浏览器 WebRTC 统计且依赖浏览器实现；SFU/混合路径不显示这些指标。仅管理员可见，报告 8 秒无更新即不展示；不记录历史、不做抓包或主动测速。多标签接管和真实设备听感仍未单独验证。
 
 ## 2026-12-30 · 30 天记住登录（持久 Cookie）
 
