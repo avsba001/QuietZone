@@ -14,13 +14,13 @@
   - 管理员解除闭麦时页脚提示「管理员已解除闭麦，请点击『取消静音』恢复发言」；点取消静音、再次闭麦、退出时清除提示；保持原有不自动开麦策略。
   - `tests/channels.mjs`：admin/guest 改用显式 `browser.newContext()`；新增同 context 双标签页测试（新标签页自动登录并接管、旧页待命、切回旧页恢复、关闭占用页自动接管、成员数不重复、聊天仍经 Cookie 鉴权）。
 - 本地验证：`npm run build`、`go test ./...`、`tests/channels.mjs` 通过（channels 全流程包含新多标签页测试）。
-- CI：容器 run [52992050200](https://github.com/avsba001/QuietZone/actions/runs/52992050200) 成功（包含 `tests/media.mjs`）；TS3 工作流 run [52992050124](https://github.com/avsba001/QuietZone/actions/runs/52992050124) 中 `ts3-ui` 失败（TS3 反洪泛 `3329`，伴随 bridge cleanup fetch failed），其余 9 job 通过；该失败不在本次前端改动路径，需重跑确认。
+- CI：代码提交 `1845320` 的容器 run [52992050200](https://github.com/avsba001/QuietZone/actions/runs/52992050200) 成功（包含 `tests/media.mjs`）；TS3 工作流 run [52992050124](https://github.com/avsba001/QuietZone/actions/runs/52992050124) 中 `ts3-ui` 因 TS3 反洪泛 `3329` 失败（其余 9 job 通过）。随后文档提交 `70fecd4`（同代码）触发重跑：容器 run [52993885178](https://github.com/avsba001/QuietZone/actions/runs/52993885178) 的 test/channels/publish 与 TS3 工作流 run [52993885223](https://github.com/avsba001/QuietZone/actions/runs/52993885223) 10/10 job 全部成功，确认上次为 TS3 环境偶发反洪泛；`sha-70fecd4…` 镜像已发布（quietzone `sha256:d0cd0202…`、bridge `sha256:26184801…`），代码与 `1845320` 相同，正式实例保留在 `1845320` 未重复重建。
 - 正式发布：镜像 `sha-1845320badc502b4d4fbce13363dc3dfdf6a02c6` 已发布（quietzone digest `sha256:53ea724a3a1306b12df2ea49226386046065a65232395481f10a9879f5348624`，bridge digest `sha256:ac233b0355960fb7c8d4004c7c8577182ba41d04a1fedfae38e31835baa9405c`），通过镜像源拉取并核对 digest 后部署；部署前备份 `/opt/quietzone/backups/before-multitab-voice-release.kjgyow`（SQLite integrity ok，SHA256SUMS 通过）；sfu/stun 容器未替换。
 - 正式环境验证（headless Chromium，fake mic，真实 LiveKit/SFU）：
   - 同浏览器双标签页：tab1 连接语音 → tab2 自动恢复登录并接管语音、tab1 显示「此页待命」及「在此页继续」、成员数仍 1 → 切回 tab1 后无需刷新恢复语音、tab2 待命 → tab2 占用时关闭，tab1 自动恢复语音，成员数始终 1。PASSED。
   - 重跑 3 轮管理员强制闭麦/解除：每轮解除后页脚出现「管理员已解除闭麦，请点击『取消静音』恢复发言」，点击取消静音立即恢复；PASSED。
   - 测试后 5 服务 running、成员 0、`check.sh` 退出 0、备份校验通过；bridge 启动日志出现两次 `invalid parameter size (code 1541)` 后自动恢复，smoke 四个频道映射正常。
-- 未验证/边界：bfcache `pageshow` 恢复与 LiveKit 非主动断线 1.5s 重试只经过代码/构建验证，未做专门故障注入；真实耳机听感未验证；多标签页同一时刻仅一个标签持有事件/语音。若用户仍遇到语音禁用，需要查看页脚是“待命”、需点击「取消静音」、还是麦克风权限/设备错误。TS3 工作流本次失败待重跑。
+- 未验证/边界：bfcache `pageshow` 恢复与 LiveKit 非主动断线 1.5s 重试只经过代码/构建验证，未做专门故障注入；真实耳机听感未验证；多标签页同一时刻仅一个标签持有事件/语音。若用户仍遇到语音禁用，需要查看页脚是“待命”、需点击「取消静音」、还是麦克风权限/设备错误。TS3 工作流已重跑并全部通过。
 
 ## 2026-12-31 · SFU 回退时显示 P2P 直连失败诊断
 
