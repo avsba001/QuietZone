@@ -73,6 +73,9 @@ const nickname = ref(''), password = ref(''), rememberLogin = ref(true), selecte
 const view=ref<'chat'|'members'|'links'>('chat'), channelDrawer=ref(false)
 const busy = ref(false), status = ref(''), target = computed(() => snapshot.value.members.find(m => m.id === selected.value))
 let token = '', cookieSession = false
+const tabStandby = ref(true)
+const voiceNotice = ref('')
+let tabLeader = false, voicePaused = false, voiceRetry: number|undefined
 async function request<T>(endpoint: string, body?: object): Promise<T> {
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   if (body) headers['Content-Type'] = 'application/json'
@@ -111,7 +114,7 @@ function join() {
     const name=nickname.value.trim()
     const result = await request<{ token: string }>('join', { pref: preferenceID(), name, password: password.value, remember: rememberLogin.value })
     try{localStorage.setItem('quietzone.nickname',name)}catch{}
-    token = result.token; password.value = ''; connectEvents(); await refresh()
+    token = result.token; password.value = ''; voicePaused = false; takeOverTab(); await refresh()
   })
 }
 const accessDialog = ref<HTMLDialogElement>()
@@ -157,7 +160,7 @@ function submitAccess() {
 }
 
 function move() { return run(async () => { if (target.value && destination.value) snapshot.value = await request<Snapshot>('move', { member: selected.value, channel: destination.value }) }) }
-function leave() { return run(async () => { await request('leave', {}); closeEvents(); token = ''; cookieSession = false; selected.value = ''; snapshot.value={channels:[],members:[],self:'',revision:0}; await refresh() }) }
+function leave() { return run(async () => { await request('leave', {}); if(tabLeader)releaseTabLease(); tabLeader=false; tabStandby.value=true; voicePaused=false; voiceNotice.value=''; clearVoiceRetry(); closeEvents(); token = ''; cookieSession = false; selected.value = ''; snapshot.value={channels:[],members:[],self:'',revision:0}; await refresh() }) }
 const editing=ref(0), editError=ref('')
 function closeTools(){
   editing.value=0
@@ -227,7 +230,7 @@ function closeEvents(){
 }
 function connectEvents(){
  closeEvents()
- if(!token&&!cookieSession)return
+ if(tabStandby.value||(!token&&!cookieSession))return
  const ws=socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/events')
  ws.onopen=()=>{if(socket===ws){ws.send(JSON.stringify({token}));sendMute()}}
  ws.onmessage=e=>{
@@ -252,22 +255,137 @@ function connectEvents(){
    if(sendingChat.value)chatError.value='连接中断，发送结果未知，未自动重发'
    closeEvents()
    if(e.code===4002){
-     status.value='此登录已在另一个标签页打开，请刷新本页接管'
-     hangup()
+     tabClaimCooldown=Date.now()+4000
+     if(readTabLease()?.id===tabId)dropOwnTabLease()
+     stepDownTab('此登录已在另一个标签页使用；点击「在此页继续」或切回本页即可接管')
      return
    }
    if(e.code===4001){
      token='';cookieSession=false;snapshot.value={channels:[],members:[],self:'',revision:0}
      status.value='登录已过期，请重新加入'
-     void (async()=>{try{await refresh();if(snapshot.value.self){status.value='';connectEvents()}}catch{}})()
-   }else if(token||cookieSession){
+     void (async()=>{try{await refresh();if(snapshot.value.self){status.value='';connectEvents();if(tabLeader&&snapshot.value.voice&&!active.value&&!voicePaused)void connectAudio()}else{tabLeader=false;tabStandby.value=true;if(readTabLease()?.id===tabId)dropOwnTabLease()}}catch{}})()
+   }else if((token||cookieSession)&&!tabStandby.value){
      retry=window.setTimeout(connectEvents,delay)
      delay=Math.min(delay*2,8000)
    }
  }
 }
-onMounted(()=>{void run(async()=>{await refresh();if(snapshot.value.self)connectEvents()})})
-onUnmounted(closeEvents)
+const TAB_LEASE_KEY='quietzone.tabLeader', TAB_LEASE_MS=9000
+const tabId=typeof crypto.randomUUID==='function'?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+let tabCoordStarted=false, tabChannel:BroadcastChannel|undefined, tabTicker:number|undefined, tabClaimCooldown=0
+function readTabLease(){
+ try{
+  const raw=localStorage.getItem(TAB_LEASE_KEY)
+  if(!raw)return
+  const value=JSON.parse(raw) as {id?:unknown;at?:unknown}
+  if(typeof value?.id==='string'&&typeof value.at==='number'&&Date.now()-value.at<TAB_LEASE_MS)return {id:value.id,at:value.at}
+ }catch{}
+}
+function writeTabLease(){try{localStorage.setItem(TAB_LEASE_KEY,JSON.stringify({id:tabId,at:Date.now()}))}catch{}}
+function dropOwnTabLease(){try{const raw=localStorage.getItem(TAB_LEASE_KEY);if(raw&&JSON.parse(raw)?.id===tabId)localStorage.removeItem(TAB_LEASE_KEY)}catch{}}
+function releaseTabLease(){dropOwnTabLease();tabChannel?.postMessage({type:'release',id:tabId})}
+function takeLead(){
+ if(!snapshot.value.self&&!token&&!cookieSession)return
+ ensureTabCoordinator()
+ tabLeader=true;tabStandby.value=false
+ writeTabLease();tabChannel?.postMessage({type:'claim',id:tabId})
+ status.value=''
+ connectEvents()
+ if(snapshot.value.self&&snapshot.value.voice&&!active.value&&!voicePaused)void connectAudio()
+}
+function stepDownTab(message=''){
+ tabLeader=false;tabStandby.value=Boolean(snapshot.value.self)
+ hangup();closeEvents()
+ if(snapshot.value.self)status.value=message||'此登录正在另一个标签页使用；点击「在此页继续」或切回本页即可接管'
+}
+function takeOverTab(){
+ if(!snapshot.value.self&&!token&&!cookieSession)return
+ ensureTabCoordinator()
+ if(tabLeader&&readTabLease()?.id===tabId){
+  if(!socket&&(token||cookieSession))connectEvents()
+  if(snapshot.value.voice&&!active.value&&!voicePaused)void connectAudio()
+  return
+ }
+ tabLeader=false;takeLead()
+}
+function maybeClaimTab(){
+ if(tabLeader&&!tabStandby.value)return
+ if(!snapshot.value.self||document.visibilityState!=='visible'||Date.now()<tabClaimCooldown)return
+ const lease=readTabLease()
+ if(lease&&lease.id!==tabId)return
+ takeLead()
+}
+function tabTick(){
+ if(tabLeader){
+  const lease=readTabLease()
+  if(lease&&lease.id!==tabId){stepDownTab();return}
+  if(snapshot.value.self||token||cookieSession)writeTabLease()
+ }else if(tabStandby.value&&document.visibilityState==='visible'&&!readTabLease())maybeClaimTab()
+}
+function onTabActivate(){
+ if(!snapshot.value.self)return
+ if(tabStandby.value&&document.visibilityState==='visible')takeOverTab()
+ else if(tabLeader){
+  if(active.value)try{audio()}catch{}
+  if(!socket&&(token||cookieSession))connectEvents()
+  if(snapshot.value.voice&&!active.value&&!voicePaused)void connectAudio()
+ }
+}
+function onTabVisibility(){
+ if(document.visibilityState!=='visible')return
+ if(tabStandby.value&&snapshot.value.self)takeOverTab()
+ else if(tabLeader)onTabActivate()
+}
+function onTabStorage(event:StorageEvent){
+ if(event.key!==TAB_LEASE_KEY)return
+ if(tabLeader){const lease=readTabLease();if(!lease||lease.id!==tabId)stepDownTab()}
+ else if(tabStandby.value&&document.visibilityState==='visible'&&!readTabLease())maybeClaimTab()
+}
+function ensureTabCoordinator(){
+ if(tabCoordStarted)return
+ tabCoordStarted=true
+ if('BroadcastChannel' in window){
+  tabChannel=new BroadcastChannel('quietzone-tabs')
+  tabChannel.onmessage=(event:MessageEvent)=>{
+   const message=event.data as {type?:string;id?:string}
+   if(!message||message.id===tabId||typeof message.id!=='string')return
+   if(message.type==='claim'&&tabLeader)stepDownTab()
+   else if(message.type==='release'&&tabStandby.value)maybeClaimTab()
+  }
+ }
+ window.addEventListener('focus',onTabActivate)
+ document.addEventListener('visibilitychange',onTabVisibility)
+ document.addEventListener('pointerdown',onTabActivate,true)
+ window.addEventListener('storage',onTabStorage)
+ tabTicker=window.setInterval(tabTick,1500)
+}
+function stopTabCoordinator(){
+ if(!tabCoordStarted)return
+ tabCoordStarted=false
+ if(tabTicker!==undefined){window.clearInterval(tabTicker);tabTicker=undefined}
+ if(tabLeader)releaseTabLease()
+ tabChannel?.close();tabChannel=undefined
+ window.removeEventListener('focus',onTabActivate)
+ document.removeEventListener('visibilitychange',onTabVisibility)
+ document.removeEventListener('pointerdown',onTabActivate,true)
+ window.removeEventListener('storage',onTabStorage)
+}
+function startTabCoordinator(){
+ ensureTabCoordinator()
+ if(tabLeader)return
+ if(document.visibilityState==='visible')takeOverTab()
+ else stepDownTab()
+}
+async function onPageShow(event:PageTransitionEvent){
+ if(!event.persisted)return
+ tabStandby.value=true
+ try{await refresh()}catch{return}
+ if(!snapshot.value.self){tabLeader=false;if(readTabLease()?.id===tabId)dropOwnTabLease();return}
+ startTabCoordinator()
+}
+
+onMounted(()=>{window.addEventListener('pagehide',exitPage);window.addEventListener('pageshow',onPageShow);void run(async()=>{await refresh();if(snapshot.value.self)startTabCoordinator()})})
+onUnmounted(()=>{window.removeEventListener('pagehide',exitPage);window.removeEventListener('pageshow',onPageShow);stopTabCoordinator();hangup()})
 function sendChat(image=''){
  const sender=me.value,text=image?'':draft.value.trim()
  if(!sender||(!text&&!image)||sendingChat.value)return
@@ -612,6 +730,7 @@ async function resumePlayback(){
  if(room===r)playbackBlocked.value=results.some(result=>result.status==='rejected')
 }
 function hangup(keepProcessing=false) {
+  clearVoiceRetry()
   playbackBlocked.value=false
   if(!keepProcessing||warmTrack?.readyState!=='live')stopProcessing()
   else {sendTrack?.stop();sendTrack=undefined}
@@ -629,9 +748,12 @@ function hangup(keepProcessing=false) {
     closing=Promise.all([closing,pending]).then(()=>{}).catch(()=>{audioState.value='断开旧语音失败'})
   }
 }
+function clearVoiceRetry(){ if(voiceRetry!==undefined){window.clearTimeout(voiceRetry);voiceRetry=undefined} }
+function disconnectVoice(){ voicePaused = true; voiceNotice.value=''; clearVoiceRetry(); hangup() }
 async function connectAudio() {
   const channel = me.value?.channel
-  if (!channel || room) return
+  if (!channel || room || tabStandby.value) return
+  clearVoiceRetry(); voicePaused = false
   try{audio()}catch{audioState.value='浏览器无法启动音频';return}
   const next = room = new Room({audioCaptureDefaults:capture.value})
   active.value = true
@@ -663,7 +785,10 @@ async function connectAudio() {
     if(room!==next)return
     try{const fresh=await request<Snapshot>('tree');if(room===next&&(fresh.members.find(m=>m.id===fresh.self)?.channel!==channel||fresh.members.find(m=>m.id===fresh.self)?.moderation!==me.value?.moderation))snapshot.value=fresh}
     catch{/* fall through to disconnect */}
-    if(room===next)hangup()
+    if(room===next){
+      hangup()
+      if(!voicePaused)voiceRetry=window.setTimeout(()=>{voiceRetry=undefined;if(!room&&tabLeader&&!tabStandby.value&&snapshot.value.self&&snapshot.value.voice&&!voicePaused)void connectAudio()},1500)
+    }
   })
   try {
     await closing
@@ -684,8 +809,11 @@ async function connectAudio() {
 // even if both transitions happened between two roster updates.
 watch(()=>[me.value?.id,me.value?.moderation,me.value?.forced] as const,
  ([id,revision,forced],[previous,prior])=>{
-   if(id!==previous)muted.value=!!forced
-   else if(forced||(revision??0)>(prior??0))muted.value=true
+   if(id!==previous){muted.value=!!forced;voiceNotice.value=''}
+   else if(forced||(revision??0)>(prior??0)){
+     muted.value=true
+     voiceNotice.value=forced?'':'管理员已解除闭麦，请点击「取消静音」恢复发言'
+   }
  },{flush:'sync'})
 // Entering a channel starts voice. A roster refresh or settings edit must
 // never undo an explicit disconnect in the same channel.
@@ -696,21 +824,19 @@ watch([
   ()=>me.value?.moderation
 ],([id,channel,settings,revision],[oldId,oldChannel,oldSettings,oldRevision])=>{
   const entered=id!==oldId||channel!==oldChannel
-  const follow=(entered||active.value)&&channel&&snapshot.value.voice
+  const follow=(entered||active.value)&&channel&&snapshot.value.voice&&!tabStandby.value
   const moderationOnly=!!follow&&!entered&&settings===oldSettings&&revision!==oldRevision
   if(moderationOnly)muted.value=true
   hangup(moderationOnly)
   if (follow) void connectAudio()
 }, {flush:'sync'})
 function exitPage(){
+ if(tabLeader){releaseTabLease();tabLeader=false;tabStandby.value=Boolean(snapshot.value.self)}
  hangup()
  closeEvents()
- // Keep the server session and HttpOnly cookie on pagehide so a refresh can
- // resume the same login. The explicit 退出 action still sends /api/leave,
- // revokes the session and clears the cookie.
+ // Keep the session and cookie on pagehide so reload/bfcache restoration can
+ // take this tab back; explicit 退出 still revokes and clears them.
 }
-onMounted(()=>window.addEventListener('pagehide',exitPage))
-onUnmounted(()=>{window.removeEventListener('pagehide',exitPage);hangup()})
 const menu=ref<{x:number;y:number}|null>(null)
 const focusChannel=computed(()=>node.value??current.value)
 const displayChannel=computed(()=>view.value==='chat'?current.value:snapshot.value.channels.find(c=>c.id===target.value?.channel)??focusChannel.value)
@@ -800,7 +926,7 @@ async function toggleMic(){
       if(room!==r||me.value?.forced||!sendTrack)return
       syncDirect()
     }
-    muted.value=false
+    muted.value=false;voiceNotice.value=''
   }catch{if(room===r){hangup();editError.value='麦克风切换失败，已断开语音'}}
   finally{changingMic.value=false}
 }
@@ -941,7 +1067,7 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
    :reports="linkReports" :name="snapshot.channels.find(c=>c.id===(target?.channel??focusChannel?.id??current?.id))?.name??''"/>
  <section v-if="current" v-show="view==='chat'" class="channel-chat" @paste="transferImage" @dragover.prevent @drop="transferImage" aria-labelledby="channel-chat-heading">
  <h2 id="channel-chat-heading" class="sr-only">频道聊天 · {{current.name}}</h2>
- <p v-if="!online" role="status">正在重连实时服务，离线消息不会补发。若持续失败，请检查 /api/events 反向代理。</p>
+ <p v-if="!online" role="status">{{me&&tabStandby ? '此登录正在另一个标签页使用；点击页脚「在此页继续」或切回本页即可接管。' : '正在重连实时服务，离线消息不会补发。若持续失败，请检查 /api/events 反向代理。'}}</p>
  <dialog ref="preview" class="preview" @click="preview?.close()" @close="picture=''"><img v-if="picture" :src="'data:image/jpeg;base64,'+picture" alt="图片预览"><button>关闭</button></dialog>
  <div ref="chatLog" class="chat-log" role="log" aria-label="频道消息">
  <p v-if="!chatMessages.length" class="hint">暂无消息</p>
@@ -962,12 +1088,13 @@ onUnmounted(()=>{resetDrag();window.removeEventListener('click',dismiss);window.
  <p v-if="chatError" role="alert">{{chatError}}</p>
  </section>
  </section></div>
- <footer><span class="connection-icon" :class="{connected:audioState==='已连接语音'}"><AudioLines/></span><div class="footer-state"><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{snapshot.voice?audioState:'语音服务未启用'}}<span v-if="noiseState"> · {{noiseState}}</span></div></div>
+ <footer><span class="connection-icon" :class="{connected:audioState==='已连接语音'}"><AudioLines/></span><div class="footer-state"><strong>{{current?.name||'未加入'}}</strong><div class="hint">{{me&&tabStandby?'此页待命（另一个标签页使用中）':snapshot.voice?audioState:'语音服务未启用'}}<span v-if="voiceNotice"> · {{voiceNotice}}</span><span v-if="noiseState"> · {{noiseState}}</span></div></div>
  <button v-if="active" class="footer-model" @click="openSettings"><Sparkles/>{{{off:'AI 关闭',rn:'RNNoise',gt:'GTCRN',dp:'DPDFNet'}[useModel]}}</button>
  <button class="footer-volume" @click="openSettings" aria-label="调节播放音量"><Volume2/>{{outputVolume}}%</button>
+ <button v-if="me&&tabStandby" class="primary" @click="takeOverTab">在此页继续</button>
  <button v-if="active&&playbackBlocked" @click="resumePlayback"><Volume2/>启用播放</button>
  <button v-if="active" :disabled="me?.forced||changingMic||audioState!=='已连接语音'" @click="toggleMic"><MicOff v-if="muted"/><Mic v-else/>{{me?.forced?'管理员已闭麦':muted?'取消静音':'静音'}}</button>
- <button class="voice-disconnect" :disabled="!me||!snapshot.voice" @click="active?hangup():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
+ <button class="voice-disconnect" :disabled="!me||!snapshot.voice||tabStandby" @click="active?disconnectVoice():connectAudio()"><PhoneOff v-if="active"/><Headphones v-else/>{{active?'断开语音':'连接语音'}}</button><button v-if="me" class="leave" @click="leave">退出</button></footer>
  <div v-if="menu" class="popup" :style="{left:menu.x+'px',top:menu.y+'px'}">
  <template v-if="target"><button v-if="me && target.id!==me.id" @click="toggleLocalMute(target)"><Volume2 v-if="localMutes.has(target.id)"/><VolumeX v-else/>{{localMutes.has(target.id)?'取消本地静音':'本地静音'}}</button><button @click="change(target.channel)"><Headphones/>进入所在频道</button><button v-if="me?.admin&&target.id!==me.id" @click="moveHere(target.id)">移到我的频道</button></template>
  <template v-else-if="node"><button v-if="me" @click="change(node.id)"><Headphones/>进入频道</button><template v-if="me?.admin"><button v-if="node.id!==1" @click="openAccess(node)">频道密码</button><button @click="editor?.open(node)">频道音质</button><button @click="edit('create',node.id)"><Plus/>新增子频道</button><button @click="edit('rename',node.id)"><Pencil/>重命名</button><button @click="edit('up',node.id)"><ArrowUp/>上移</button><button @click="edit('down',node.id)"><ArrowDown/>下移</button><button v-if="node.parent" @click="place('root',node.id,0)">移到顶级</button><button class="leave" :disabled="node.id===1" @click="edit('delete',node.id)"><Trash2/>删除频道</button></template></template></div>
