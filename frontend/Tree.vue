@@ -4,6 +4,8 @@ import {chatImage} from './chat'
 import {audio,gate,monitor} from './voice'
 import {denoise,type Model} from './denoise'
 import { mobile, startDirect, type DirectDiagnostics } from './direct'
+import { sampleSfuDiagnostics } from './sfu-stats'
+import type { RateState } from './link-stats'
 import { Lock, Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-vue-next'
@@ -523,12 +525,15 @@ watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('aud
 const routes=ref(new Set<string>())
 const pendingDirect=new Set<string>()
 const directDiagnostics=new Map<string,DirectDiagnostics>()
+const sfuDiagnostics=new Map<string,DirectDiagnostics>()
+const sfuPrevious=new Map<string,RateState>()
 const linkReports=ref<Record<string,LinkReport>>({})
 let reportTimer:number|undefined,reportBusy=false
 async function reportVoiceLinks(){
   const self=me.value,generation=token,epoch=snapshot.value.epoch??0
   if(!self||!snapshot.value.voice||reportBusy||!snapshot.value.members.some(member=>member.admin))return
   reportBusy=true
+  if(active.value&&room){try{await sampleSfuDiagnostics(room,sfuPrevious,sfuDiagnostics)}catch{}}
   const report:LinkReport={channel:self.channel,epoch,connected:active.value,muted:muted.value,links:{}}
   if(report.connected){
     for(const peer of snapshot.value.members){
@@ -537,7 +542,7 @@ async function reportVoiceLinks(){
       const player=Array.from(direct?document.querySelectorAll<HTMLAudioElement>('audio[data-qz-voice="direct"]'):players)
         .find(p=>p.dataset.peer===peer.id&&!p.muted&&!p.paused)
       if(direct||player||pendingDirect.has(peer.id)){
-        const diag=direct?directDiagnostics.get(peer.id):undefined
+        const diag=direct?directDiagnostics.get(peer.id):player?sfuDiagnostics.get(peer.id):undefined
         report.links[peer.id]={
           route:direct?'p2p':player?'sfu':'',attempt:pendingDirect.has(peer.id)&&!direct,
           receiving:player?speaking.value.has(player)?'sound':player.readyState>=2?'quiet':'waiting':'waiting',
@@ -601,6 +606,7 @@ function hangup(keepProcessing=false) {
   if(!keepProcessing||warmTrack?.readyState!=='live')stopProcessing()
   else {sendTrack?.stop();sendTrack=undefined}
   stopDirect?.();stopDirect=undefined
+  directDiagnostics.clear();sfuDiagnostics.clear();sfuPrevious.clear()
   const previous = room
   room = undefined
   active.value = false

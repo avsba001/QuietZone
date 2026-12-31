@@ -123,10 +123,11 @@ func (a *app) voiceLinks(w http.ResponseWriter, self *session, report *linkRepor
 			delete(report.Links, id)
 			continue
 		}
-		if link.Route != "p2p" {
-			link.Diag = nil
-		} else {
+		switch link.Route {
+		case "p2p", "sfu":
 			link.Diag = cleanLinkDiagnostics(link.Diag)
+		default:
+			link.Diag = nil
 		}
 		report.Links[id] = link
 	}

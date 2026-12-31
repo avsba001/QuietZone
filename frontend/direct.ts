@@ -3,15 +3,8 @@ import type { Room } from 'livekit-client'
 export const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1)
 
 import type {Profile} from './profile'
-export type DirectDiagnostics={
-  rttMs?:number
-  jitterMs?:number
-  lossPct?:number
-  inKbps?:number
-  localCandidate?:string
-  remoteCandidate?:string
-  protocol?:string
-}
+import { summarizeLinkStats, type LinkDiagnostics } from './link-stats'
+export type DirectDiagnostics=LinkDiagnostics
 export function startDirect(room:Room, token:string, channel:number, mic:MediaStreamTrack, routes:Set<string>, setOutput:(p:HTMLMediaElement)=>Promise<void>,profile:Profile,dispose:(p:HTMLMediaElement)=>void,syncPlayback:(peer:string)=>void,pending:Set<string>,diagnostics?:Map<string,DirectDiagnostics>) {
   const ws = new WebSocket(location.origin.replace(/^http/,'ws')+'/api/direct')
   const edges = new Map<string,{close:()=>void; receive:(data:any)=>void}>()
@@ -100,51 +93,13 @@ export function startDirect(room:Room, token:string, channel:number, mic:MediaSt
     if(params.encodings.length){params.encodings[0].maxBitrate=profile.kbps*1000;void sender.setParameters(params).catch(fail)}
     if(offer)receive()
   }
-  function summarize(stats:RTCStatsReport,link:{previousBytes?:number;previousAt?:number}):DirectDiagnostics|undefined{
-    const byId=new Map<string,any>()
-    let pair:any,fallback:any,inbound:any,remoteRtt:number|undefined
-    stats.forEach((value:any,key:string)=>{
-      byId.set(key,value)
-      if(value.type==='candidate-pair'&&value.state==='succeeded'){
-        if(value.nominated){if(!pair)pair=value}
-        else if(!fallback)fallback=value
-      }
-      if(value.type==='inbound-rtp'&&(value.kind==='audio'||value.mediaType==='audio')&&!inbound)inbound=value
-      if(value.type==='remote-inbound-rtp'&&(value.kind==='audio'||value.mediaType==='audio')&&typeof value.roundTripTime==='number'){
-        remoteRtt=remoteRtt===undefined?value.roundTripTime:Math.min(remoteRtt,value.roundTripTime)
-      }
-    })
-    const chosen=pair??fallback,diag:DirectDiagnostics={}
-    if(chosen&&typeof chosen.currentRoundTripTime==='number')diag.rttMs=Math.round(chosen.currentRoundTripTime*1000)
-    else if(remoteRtt!==undefined)diag.rttMs=Math.round(remoteRtt*1000)
-    if(inbound){
-      if(typeof inbound.jitter==='number')diag.jitterMs=Math.round(inbound.jitter*10000)/10
-      const lost=Math.max(0,inbound.packetsLost??0),received=Math.max(0,inbound.packetsReceived??0)
-      if(lost+received>0)diag.lossPct=Math.round(lost/(lost+received)*1000)/10
-      if(typeof inbound.bytesReceived==='number'){
-        const at=performance.now()
-        if(link.previousBytes!==undefined&&link.previousAt!==undefined&&at>link.previousAt){
-          const rate=(inbound.bytesReceived-link.previousBytes)*8/(at-link.previousAt)
-          if(Number.isFinite(rate)&&rate>=0)diag.inKbps=Math.round(rate*10)/10
-        }
-        link.previousBytes=inbound.bytesReceived;link.previousAt=at
-      }
-    }
-    const local=chosen?byId.get(chosen.localCandidateId):undefined,remote=chosen?byId.get(chosen.remoteCandidateId):undefined
-    const types=new Set(['host','srflx','prflx','relay'])
-    if(local&&types.has(local.candidateType))diag.localCandidate=local.candidateType
-    if(remote&&types.has(remote.candidateType))diag.remoteCandidate=remote.candidateType
-    const protocol=local?.protocol??remote?.protocol??chosen?.protocol
-    if(protocol==='udp'||protocol==='tcp')diag.protocol=protocol
-    return Object.keys(diag).length?diag:undefined
-  }
   async function sampleDirectStats(){
     for(const item of links.values()){
       if(stopped||item.pc.connectionState!=='connected')continue
       try{
         const stats=await item.pc.getStats()
         if(stopped)return
-        const diag=summarize(stats,item)
+        const diag=summarizeLinkStats(stats,item)
         if(diag)diagnostics?.set(item.peer,diag)
       }catch{}
     }

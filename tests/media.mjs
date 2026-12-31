@@ -153,6 +153,8 @@ try {
       for(const p of [owner,guest])await checkReceiver(p,'true')
       await expect(graph.locator('.link.sfu')).toHaveCount(1)
       await expect(graph.locator('.directions')).toContainText('SFU')
+      await expect(graph).toContainText('SFU 诊断')
+      await expect(graph.locator('.metrics')).toHaveCount(2,{timeout:15000})
       if(closer===guest){
         await button(guest,'设置').click()
         await guest.getByLabel('允许 P2P 直连').uncheck()

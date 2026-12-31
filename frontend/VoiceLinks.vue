@@ -72,6 +72,11 @@ function metrics(link:Direction|undefined){
   {label:'候选路径',value:d&&(d.localCandidate||d.remoteCandidate)?`${d.localCandidate||'?'} ↔ ${d.remoteCandidate||'?'}${d.protocol?` · ${d.protocol.toUpperCase()}`:''}`:'—'},
  ]
 }
+function diagNote(p:(typeof pairs.value)[number]){
+ if(p.mode==='p2p')return '直连诊断 · 每 2 秒刷新，数据来自两端浏览器的 WebRTC 统计'
+ if(p.mode==='sfu')return 'SFU 诊断 · 每 2 秒刷新；RTT/候选路径为接收端到 SFU 的链路，抖动/丢包/码率来自对应远端音轨'
+ return '链路诊断 · 每 2 秒刷新；P2P 指标来自两端浏览器，SFU 指标为接收端到 SFU 的链路与远端音轨'
+}
 </script>
 <template>
 <section class="links" aria-label="语音连接">
@@ -87,19 +92,18 @@ function metrics(link:Direction|undefined){
  <div class="legend"><span class="p2p">━━ P2P 直连</span><span class="sfu">┄┄ SFU 转发</span><span class="trying">┄┄ 尝试直连</span><span>○ 语音未连接或状态未知</span></div>
  <div class="detail" aria-live="polite">
   <template v-if="detail"><strong>{{detail.a.name}} ↔ {{detail.b.name}} · {{label(detail)}}</strong>
-   <p v-if="detail.mode==='p2p'" class="diag-note">直连诊断 · 每 2 秒刷新，数据来自两端浏览器的 WebRTC 统计</p>
+   <p class="diag-note">{{diagNote(detail)}}</p>
    <div class="directions">
     <div v-for="(side,index) in sides(detail)" :key="index">
      <strong>{{side.receiver.name}} 接收 {{side.sender.name}}</strong>
      <small>{{direction(side.link,side.sender)}}</small>
      <dl v-if="side.link?.diag" class="metrics"><div v-for="metric in metrics(side.link)" :key="metric.label" class="metric"><dt>{{metric.label}}</dt><dd>{{metric.value}}</dd></div></dl>
-     <small v-else-if="side.link?.route==='p2p'" class="diag-wait">WebRTC 统计采集中，或当前浏览器未提供诊断数据。</small>
-     <small v-else class="diag-wait">网络指标仅来自 P2P 直连。</small>
+     <small v-else class="diag-wait">WebRTC 统计采集中，或此路径/浏览器暂不提供诊断数据。</small>
     </div>
    </div>
   </template>
-  <template v-else-if="member"><strong>{{member.name}}</strong><small>{{member.report?.connected?'点击连线查看双向收音状态':member.report?'未连接语音':'语音状态未知'}}</small></template>
-  <template v-else><strong>连接详情</strong><small>点击成员显示相关连线，点击直连线查看双向收音与网络诊断。</small></template>
+  <template v-else-if="member"><strong>{{member.name}}</strong><small>{{member.report?.connected?'点击连线查看双向收音与网络诊断':member.report?'未连接语音':'语音状态未知'}}</small></template>
+  <template v-else><strong>连接详情</strong><small>点击成员显示相关连线，点击连线查看双向收音与网络诊断。</small></template>
  </div>
 </section>
 </template>

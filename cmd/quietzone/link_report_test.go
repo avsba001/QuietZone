@@ -96,7 +96,8 @@ func TestVoiceLinkDiagnosticsSanitized(t *testing.T) {
 	guest := &session{member: member{ID: "guest", Channel: 1}}
 	admin := &session{member: member{ID: "owner", Channel: 1, Admin: true}}
 	other := &session{member: member{ID: "other", Channel: 1}}
-	a := &app{maxUsers: 10, sessions: map[string]*session{"g": guest, "a": admin, "o": other}}
+	idle := &session{member: member{ID: "idle", Channel: 1}}
+	a := &app{maxUsers: 10, sessions: map[string]*session{"g": guest, "a": admin, "o": other, "i": idle}}
 	write := func(s *session, r *linkReport) string {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -112,6 +113,7 @@ func TestVoiceLinkDiagnosticsSanitized(t *testing.T) {
 			LocalCandidate: "srflx", RemoteCandidate: "host", Protocol: "udp",
 		}},
 		"other": {Route: "sfu", Receiving: "quiet", Diag: &linkDiagnostics{RTTMs: metric(12)}},
+		"idle":  {Route: "", Receiving: "waiting", Diag: &linkDiagnostics{RTTMs: metric(99)}},
 	}}
 	write(guest, report)
 	owner := guest.linkReport.Links["owner"]
@@ -119,8 +121,11 @@ func TestVoiceLinkDiagnosticsSanitized(t *testing.T) {
 		owner.Diag.LocalCandidate != "srflx" || owner.Diag.RemoteCandidate != "host" || owner.Diag.Protocol != "udp" {
 		t.Fatalf("valid p2p diagnostics were not kept: %+v", owner.Diag)
 	}
-	if otherDiag := guest.linkReport.Links["other"]; otherDiag.Diag != nil {
-		t.Fatalf("SFU link must not expose diagnostics: %+v", otherDiag.Diag)
+	if otherDiag := guest.linkReport.Links["other"]; otherDiag.Diag == nil || otherDiag.Diag.RTTMs == nil || *otherDiag.Diag.RTTMs != 12 {
+		t.Fatalf("SFU diagnostics were not kept: %+v", otherDiag.Diag)
+	}
+	if idleDiag := guest.linkReport.Links["idle"]; idleDiag.Diag != nil {
+		t.Fatalf("link without a resolved route must not expose diagnostics: %+v", idleDiag.Diag)
 	}
 	w := httptest.NewRecorder()
 	a.voiceLinks(w, admin, &linkReport{Channel: 1}, now)
