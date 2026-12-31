@@ -138,6 +138,14 @@ try {
       await graph.getByRole('button',{name:/P2P 直连/}).click()
       await expect(graph).toContainText('Owner 接收 Guest')
       await expect(graph).toContainText('Guest 接收 Owner')
+      await expect(graph).toContainText('直连诊断')
+      await expect(graph.locator('.metrics')).toHaveCount(2)
+      await expect.poll(()=>graph.locator('.metrics').evaluateAll(blocks=>blocks.length===2&&blocks.every(block=>{
+        const labels=[...block.querySelectorAll('dt')].map(node=>node.textContent)
+        const values=[...block.querySelectorAll('dd')].map(node=>node.textContent||'')
+        const rtt=labels.indexOf('往返延迟'),candidate=labels.indexOf('候选路径')
+        return rtt>=0&&/\d/.test(values[rtt])&&candidate>=0&&values[candidate]!=='—'
+      })),{timeout:15000}).toBe(true)
       await closer.evaluate(()=>{
         const track=document.querySelector('audio[data-qz-voice="direct"]').srcObject.getAudioTracks()[0]
         window.connections.find(c=>c.getReceivers().some(r=>r.track===track)).close()

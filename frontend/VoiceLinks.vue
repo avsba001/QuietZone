@@ -1,5 +1,6 @@
 <script lang="ts">
-export type Direction={route:''|'p2p'|'sfu';attempt:boolean;receiving:'sound'|'quiet'|'waiting'}
+export type Diagnostics={rttMs?:number;jitterMs?:number;lossPct?:number;inKbps?:number;localCandidate?:string;remoteCandidate?:string;protocol?:string}
+export type Direction={route:''|'p2p'|'sfu';attempt:boolean;receiving:'sound'|'quiet'|'waiting';diag?:Diagnostics}
 export type LinkReport={channel:number;epoch:number;connected:boolean;muted:boolean;links:Record<string,Direction>}
 </script>
 <script setup lang="ts">
@@ -58,6 +59,19 @@ function direction(link:Direction|undefined,sender:(typeof nodes.value)[number])
  const receive=sender.forced||sender.report?.muted?'对方已静音':link?.receiving==='sound'?'检测到声音':link?.receiving==='quiet'?'暂未检测到声音':'等待接收状态'
  return `${path} · ${receive}`
 }
+function sides(p:(typeof pairs.value)[number]){
+ return [{receiver:p.a,sender:p.b,link:p.ab},{receiver:p.b,sender:p.a,link:p.ba}]
+}
+function metrics(link:Direction|undefined){
+ const d=link?.diag
+ return [
+  {label:'往返延迟',value:d?.rttMs===undefined?'—':d.rttMs<1?'<1 ms':`${Math.round(d.rttMs)} ms`},
+  {label:'抖动',value:d?.jitterMs===undefined?'—':`${d.jitterMs<10?d.jitterMs.toFixed(1):Math.round(d.jitterMs)} ms`},
+  {label:'丢包率',value:d?.lossPct===undefined?'—':`${d.lossPct.toFixed(1)}%`},
+  {label:'接收码率',value:d?.inKbps===undefined?'—':`${Math.round(d.inKbps)} kbps`},
+  {label:'候选路径',value:d&&(d.localCandidate||d.remoteCandidate)?`${d.localCandidate||'?'} ↔ ${d.remoteCandidate||'?'}${d.protocol?` · ${d.protocol.toUpperCase()}`:''}`:'—'},
+ ]
+}
 </script>
 <template>
 <section class="links" aria-label="语音连接">
@@ -73,13 +87,22 @@ function direction(link:Direction|undefined,sender:(typeof nodes.value)[number])
  <div class="legend"><span class="p2p">━━ P2P 直连</span><span class="sfu">┄┄ SFU 转发</span><span class="trying">┄┄ 尝试直连</span><span>○ 语音未连接或状态未知</span></div>
  <div class="detail" aria-live="polite">
   <template v-if="detail"><strong>{{detail.a.name}} ↔ {{detail.b.name}} · {{label(detail)}}</strong>
-   <div class="directions"><div>{{detail.a.name}} 接收 {{detail.b.name}}<small>{{direction(detail.ab,detail.b)}}</small></div><div>{{detail.b.name}} 接收 {{detail.a.name}}<small>{{direction(detail.ba,detail.a)}}</small></div></div>
+   <p v-if="detail.mode==='p2p'" class="diag-note">直连诊断 · 每 2 秒刷新，数据来自两端浏览器的 WebRTC 统计</p>
+   <div class="directions">
+    <div v-for="(side,index) in sides(detail)" :key="index">
+     <strong>{{side.receiver.name}} 接收 {{side.sender.name}}</strong>
+     <small>{{direction(side.link,side.sender)}}</small>
+     <dl v-if="side.link?.diag" class="metrics"><div v-for="metric in metrics(side.link)" :key="metric.label" class="metric"><dt>{{metric.label}}</dt><dd>{{metric.value}}</dd></div></dl>
+     <small v-else-if="side.link?.route==='p2p'" class="diag-wait">WebRTC 统计采集中，或当前浏览器未提供诊断数据。</small>
+     <small v-else class="diag-wait">网络指标仅来自 P2P 直连。</small>
+    </div>
+   </div>
   </template>
   <template v-else-if="member"><strong>{{member.name}}</strong><small>{{member.report?.connected?'点击连线查看双向收音状态':member.report?'未连接语音':'语音状态未知'}}</small></template>
-  <template v-else><strong>连接详情</strong><small>点击成员显示相关 SFU 连线，点击连线查看收音状态。</small></template>
+  <template v-else><strong>连接详情</strong><small>点击成员显示相关连线，点击直连线查看双向收音与网络诊断。</small></template>
  </div>
 </section>
 </template>
 <style scoped>
-.links{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}.heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}.heading h2{margin:0 0 4px;font-size:1rem}.chart{position:relative;height:clamp(230px,35vh,350px);margin:12px 0 8px;border:1px solid var(--line);border-radius:10px;background:radial-gradient(circle,var(--line) 1px,transparent 1px);background-size:20px 20px}.chart button{position:absolute;display:block;padding:0;min-height:0}.chart .node{z-index:2;transform:translate(-50%,-50%);max-width:min(24%,12ch);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding:5px 8px}.node[aria-pressed=true]{outline:2px solid #409a85}.node.off{opacity:.8}.chart .link{height:16px;overflow:visible;border:0;background:none;transform:translate(-50%,-50%) rotate(var(--angle));border-radius:0}.link:before{content:'';position:absolute;inset:7px 0 auto;border-top:2px dashed currentColor}.link.p2p:before{border-top-style:solid}.link span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(calc(-1 * var(--angle)));white-space:nowrap;font-size:11px;padding:1px 5px;border:1px solid currentColor;border-radius:4px;background:var(--panel,#161e2a);color:inherit}.chart .link.chosen,.chart .link:focus-visible,.chart .link:hover{z-index:1;filter:brightness(1.22)}.chart .link.sfu:not(.chosen):not(.recent):not(:hover):not(:focus-visible) span,.chart .link.waiting:not(.chosen):not(:hover):not(:focus-visible) span{font-size:0;padding:1px}.p2p{color:#269c82}.sfu,.mixed{color:#638ccc}.trying{color:#b98930}.waiting{color:#8995a5}.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px}.detail{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:10px}.detail small{display:block;margin-top:4px}.directions{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-top:8px}.directions div{border:1px solid var(--line);border-radius:6px;padding:7px}.empty{text-align:center;margin-top:90px}
+.links{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}.heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}.heading h2{margin:0 0 4px;font-size:1rem}.chart{position:relative;height:clamp(230px,35vh,350px);margin:12px 0 8px;border:1px solid var(--line);border-radius:10px;background:radial-gradient(circle,var(--line) 1px,transparent 1px);background-size:20px 20px}.chart button{position:absolute;display:block;padding:0;min-height:0}.chart .node{z-index:2;transform:translate(-50%,-50%);max-width:min(24%,12ch);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;padding:5px 8px}.node[aria-pressed=true]{outline:2px solid #409a85}.node.off{opacity:.8}.chart .link{height:16px;overflow:visible;border:0;background:none;transform:translate(-50%,-50%) rotate(var(--angle));border-radius:0}.link:before{content:'';position:absolute;inset:7px 0 auto;border-top:2px dashed currentColor}.link.p2p:before{border-top-style:solid}.link span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(calc(-1 * var(--angle)));white-space:nowrap;font-size:11px;padding:1px 5px;border:1px solid currentColor;border-radius:4px;background:var(--panel,#161e2a);color:inherit}.chart .link.chosen,.chart .link:focus-visible,.chart .link:hover{z-index:1;filter:brightness(1.22)}.chart .link.sfu:not(.chosen):not(.recent):not(:hover):not(:focus-visible) span,.chart .link.waiting:not(.chosen):not(:hover):not(:focus-visible) span{font-size:0;padding:1px}.p2p{color:#269c82}.sfu,.mixed{color:#638ccc}.trying{color:#b98930}.waiting{color:#8995a5}.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px}.detail{margin-top:10px;border:1px solid var(--line);border-radius:8px;padding:10px}.detail small{display:block;margin-top:4px}.directions{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-top:8px}.directions>div{border:1px solid var(--line);border-radius:6px;padding:7px}.diag-note{margin:4px 0 0;font-size:11px;opacity:.78}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:5px;margin:8px 0 0}.metrics .metric{border:1px dashed var(--line);border-radius:5px;padding:5px 7px}.metrics dt{font-size:10px;opacity:.7}.metrics dd{margin:2px 0 0;font-size:12px;white-space:nowrap}.diag-wait{font-size:11px;opacity:.75}.empty{text-align:center;margin-top:90px}
 </style>

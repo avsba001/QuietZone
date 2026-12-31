@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -40,11 +41,57 @@ func (a *app) saveTitle(w http.ResponseWriter, self *session, input *string) boo
 	return true
 }
 
-type linkDirection struct {
-	Route     string `json:"route"`
-	Attempt   bool   `json:"attempt"`
-	Receiving string `json:"receiving"`
+type linkDiagnostics struct {
+	RTTMs           *float64 `json:"rttMs,omitempty"`
+	JitterMs        *float64 `json:"jitterMs,omitempty"`
+	LossPct         *float64 `json:"lossPct,omitempty"`
+	InKbps          *float64 `json:"inKbps,omitempty"`
+	LocalCandidate  string   `json:"localCandidate,omitempty"`
+	RemoteCandidate string   `json:"remoteCandidate,omitempty"`
+	Protocol        string   `json:"protocol,omitempty"`
 }
+
+type linkDirection struct {
+	Route     string           `json:"route"`
+	Attempt   bool             `json:"attempt"`
+	Receiving string           `json:"receiving"`
+	Diag      *linkDiagnostics `json:"diag,omitempty"`
+}
+
+func boundedMetric(value *float64, min, max float64) *float64 {
+	if value == nil || math.IsNaN(*value) || math.IsInf(*value, 0) || *value < min || *value > max {
+		return nil
+	}
+	v := *value
+	return &v
+}
+
+func cleanLinkDiagnostics(d *linkDiagnostics) *linkDiagnostics {
+	if d == nil {
+		return nil
+	}
+	out := &linkDiagnostics{
+		RTTMs:    boundedMetric(d.RTTMs, 0, 600000),
+		JitterMs: boundedMetric(d.JitterMs, 0, 600000),
+		LossPct:  boundedMetric(d.LossPct, 0, 100),
+		InKbps:   boundedMetric(d.InKbps, 0, 100000),
+	}
+	if candidateTypes[d.LocalCandidate] {
+		out.LocalCandidate = d.LocalCandidate
+	}
+	if candidateTypes[d.RemoteCandidate] {
+		out.RemoteCandidate = d.RemoteCandidate
+	}
+	if d.Protocol == "udp" || d.Protocol == "tcp" {
+		out.Protocol = d.Protocol
+	}
+	if out.RTTMs == nil && out.JitterMs == nil && out.LossPct == nil && out.InKbps == nil && out.LocalCandidate == "" && out.RemoteCandidate == "" && out.Protocol == "" {
+		return nil
+	}
+	return out
+}
+
+var candidateTypes = map[string]bool{"host": true, "srflx": true, "prflx": true, "relay": true}
 
 type linkReport struct {
 	Channel   int                      `json:"channel"`
@@ -74,7 +121,14 @@ func (a *app) voiceLinks(w http.ResponseWriter, self *session, report *linkRepor
 			(link.Route != "p2p" && link.Route != "sfu" && link.Route != "") ||
 			(link.Receiving != "sound" && link.Receiving != "quiet" && link.Receiving != "waiting") {
 			delete(report.Links, id)
+			continue
 		}
+		if link.Route != "p2p" {
+			link.Diag = nil
+		} else {
+			link.Diag = cleanLinkDiagnostics(link.Diag)
+		}
+		report.Links[id] = link
 	}
 	report.updated = now
 	self.linkReport = report

@@ -20,7 +20,9 @@
 
 ## 管理员语音连接和网页标题
 
-`frontend/VoiceLinks.vue` 显示管理员所选频道的成员连接。`/api/voice-links` 接收浏览器自己的接收方向、路径和声音检测结果，按频道和入房版本校验。只有管理员收到汇总。报告保存在会话内，超过八秒不展示。状态用于排查通话，听感仍需真人验证。
+`frontend/VoiceLinks.vue` 显示管理员所选频道的成员连接。`/api/voice-links` 接收浏览器自己的接收方向、路径、声音检测结果和 P2P 直连诊断，按频道和入房版本校验。只有管理员收到汇总。报告保存在会话内，超过八秒不展示。状态用于排查通话，听感仍需真人验证。
+
+2026-12-31 增加直连线诊断：`frontend/direct.ts` 为每个直连 `RTCPeerConnection` 每 2 秒采样 `getStats()`，从候选对/inbound-rtp 提取往返延迟、抖动、丢包率、接收码率、本地/远端候选类型和协议，写入 `directDiagnostics`；`Tree.vue` 仅在 `route:p2p` 时随链路报告附带 `diag`。服务端 `link_report.go` 的 `cleanLinkDiagnostics` 只保留 p2p 的 diag，数值按范围校验（RTT/抖动 0–600000ms、丢包 0–100%、码率 0–100000kbps），候选类型仅 host/srflx/prflx/relay、协议仅 udp/tcp，非法字段丢弃。`VoiceLinks.vue` 点击直连线后，在原来的双向收音状态下方显示各方向的诊断卡；SFU/混合路径仍只显示路径与收音状态。`tests/media.mjs` 在真实 P2P 场景点击直连线断言两方向诊断卡与数值；`link_report_test.go` 覆盖清洗规则。
 
 管理员在「设置 → 网页标签标题」保存全站标题。`/api/site-title` 写入 SQLite 的 `site_settings`，设置通过频道快照同步。默认值为 `quietzone 频道树`，清空保存恢复默认。
 

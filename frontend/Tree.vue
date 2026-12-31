@@ -3,7 +3,7 @@ import { nextTick, computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {chatImage} from './chat'
 import {audio,gate,monitor} from './voice'
 import {denoise,type Model} from './denoise'
-import { mobile, startDirect } from './direct'
+import { mobile, startDirect, type DirectDiagnostics } from './direct'
 import { Lock, Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-vue-next'
@@ -522,6 +522,7 @@ watch([micVolume,vad,threshold,input,output,theme,allowDirect,outputVolume,model
 watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('audio[data-qz-voice]').forEach(setOutput))
 const routes=ref(new Set<string>())
 const pendingDirect=new Set<string>()
+const directDiagnostics=new Map<string,DirectDiagnostics>()
 const linkReports=ref<Record<string,LinkReport>>({})
 let reportTimer:number|undefined,reportBusy=false
 async function reportVoiceLinks(){
@@ -535,9 +536,13 @@ async function reportVoiceLinks(){
       const direct=routes.value.has(peer.id)
       const player=Array.from(direct?document.querySelectorAll<HTMLAudioElement>('audio[data-qz-voice="direct"]'):players)
         .find(p=>p.dataset.peer===peer.id&&!p.muted&&!p.paused)
-      if(direct||player||pendingDirect.has(peer.id))report.links[peer.id]={
-        route:direct?'p2p':player?'sfu':'',attempt:pendingDirect.has(peer.id)&&!direct,
-        receiving:player?speaking.value.has(player)?'sound':player.readyState>=2?'quiet':'waiting':'waiting'
+      if(direct||player||pendingDirect.has(peer.id)){
+        const diag=direct?directDiagnostics.get(peer.id):undefined
+        report.links[peer.id]={
+          route:direct?'p2p':player?'sfu':'',attempt:pendingDirect.has(peer.id)&&!direct,
+          receiving:player?speaking.value.has(player)?'sound':player.readyState>=2?'quiet':'waiting':'waiting',
+          ...(diag?{diag}:{})
+        }
       }
     }
   }
@@ -556,7 +561,7 @@ function syncDirect(){
   if(!room||!me.value||mobile||me.value.forced||me.value.blocked||!allowDirect.value||audioState.value!=='已连接语音')return
   const track=room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack
   if(track?.readyState==='live'){
-    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value,dispose,syncPlayback,pendingDirect)}catch{/* SFU remains subscribed */}
+    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value,dispose,syncPlayback,pendingDirect,directDiagnostics)}catch{/* SFU remains subscribed */}
   }
 }
 watch([allowDirect,()=>me.value?.blocked],syncDirect)

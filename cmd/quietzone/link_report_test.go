@@ -89,3 +89,56 @@ func TestVoiceLinkReportsAccessAndExpiry(t *testing.T) {
 		t.Fatal("prior channel entry visible")
 	}
 }
+
+func TestVoiceLinkDiagnosticsSanitized(t *testing.T) {
+	now := time.Now()
+	metric := func(v float64) *float64 { return &v }
+	guest := &session{member: member{ID: "guest", Channel: 1}}
+	admin := &session{member: member{ID: "owner", Channel: 1, Admin: true}}
+	other := &session{member: member{ID: "other", Channel: 1}}
+	a := &app{maxUsers: 10, sessions: map[string]*session{"g": guest, "a": admin, "o": other}}
+	write := func(s *session, r *linkReport) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.voiceLinks(w, s, r, now)
+		if w.Code != 204 {
+			t.Fatalf("status %d: %s", w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	report := &linkReport{Channel: 1, Connected: true, Links: map[string]linkDirection{
+		"owner": {Route: "p2p", Receiving: "sound", Diag: &linkDiagnostics{
+			RTTMs: metric(24), JitterMs: metric(1.5), LossPct: metric(0), InKbps: metric(48),
+			LocalCandidate: "srflx", RemoteCandidate: "host", Protocol: "udp",
+		}},
+		"other": {Route: "sfu", Receiving: "quiet", Diag: &linkDiagnostics{RTTMs: metric(12)}},
+	}}
+	write(guest, report)
+	owner := guest.linkReport.Links["owner"]
+	if owner.Diag == nil || owner.Diag.RTTMs == nil || *owner.Diag.RTTMs != 24 || owner.Diag.LossPct == nil || *owner.Diag.LossPct != 0 ||
+		owner.Diag.LocalCandidate != "srflx" || owner.Diag.RemoteCandidate != "host" || owner.Diag.Protocol != "udp" {
+		t.Fatalf("valid p2p diagnostics were not kept: %+v", owner.Diag)
+	}
+	if otherDiag := guest.linkReport.Links["other"]; otherDiag.Diag != nil {
+		t.Fatalf("SFU link must not expose diagnostics: %+v", otherDiag.Diag)
+	}
+	w := httptest.NewRecorder()
+	a.voiceLinks(w, admin, &linkReport{Channel: 1}, now)
+	body := w.Body.String()
+	if w.Code != 200 || !strings.Contains(body, `"rttMs":24`) || !strings.Contains(body, `"lossPct":0`) {
+		t.Fatalf("admin report missing sanitized diagnostics: %s", body)
+	}
+
+	bad := &linkReport{Channel: 1, Connected: true, Links: map[string]linkDirection{
+		"owner": {Route: "p2p", Receiving: "sound", Diag: &linkDiagnostics{
+			RTTMs: metric(-1), JitterMs: metric(1e9), LossPct: metric(100.1), InKbps: metric(0),
+			LocalCandidate: "host\x00", RemoteCandidate: "relay", Protocol: "quic",
+		}},
+	}}
+	write(guest, bad)
+	cleaned := guest.linkReport.Links["owner"].Diag
+	if cleaned == nil || cleaned.RTTMs != nil || cleaned.JitterMs != nil || cleaned.LossPct != nil || cleaned.InKbps == nil || *cleaned.InKbps != 0 ||
+		cleaned.LocalCandidate != "" || cleaned.RemoteCandidate != "relay" || cleaned.Protocol != "" {
+		t.Fatalf("invalid diagnostics were not sanitized: %+v", cleaned)
+	}
+}
