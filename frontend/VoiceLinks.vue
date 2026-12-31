@@ -43,7 +43,8 @@ watch(pairs,(current,previous)=>{
  }
  fallbacks.value=next
 })
-const shown=computed(()=>pairs.value.filter(p=>['p2p','trying','mixed'].includes(p.mode)||all.value||pair.value===p.id||fallbacks.value[p.id]>now.value||picked.value===p.a.id||picked.value===p.b.id))
+const hasDirect=computed(()=>pairs.value.some(p=>['p2p','trying','mixed'].includes(p.mode)))
+const shown=computed(()=>pairs.value.filter(p=>['p2p','trying','mixed'].includes(p.mode)||(!hasDirect.value&&p.mode==='sfu')||all.value||pair.value===p.id||fallbacks.value[p.id]>now.value||picked.value===p.a.id||picked.value===p.b.id))
 const detail=computed(()=>pairs.value.find(p=>p.id===pair.value))
 const member=computed(()=>nodes.value.find(n=>n.id===picked.value))
 function chooseMember(id:string){picked.value=picked.value===id?'':id;pair.value=''}
