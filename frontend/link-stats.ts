@@ -8,6 +8,23 @@ export type LinkDiagnostics={
   protocol?:string
 }
 export type RateState={previousBytes?:number;previousAt?:number}
+export type P2PFailure={
+  state:'failed'|'skipped'
+  reason:string
+  elapsedMs?:number
+  iceState?:string
+  connectionState?:string
+  gatheringState?:string
+  signalingState?:string
+  localCandidates?:string[]
+  remoteCandidates?:number
+  iceErrorCode?:number
+  iceErrorCount?:number
+  pairLocal?:string
+  pairRemote?:string
+  pairState?:string
+  pairCount?:number
+}
 
 const candidateTypes=new Set(['host','srflx','prflx','relay'])
 

@@ -147,7 +147,11 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "JSON required", 415)
 			return
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
+		limit := int64(4096)
+		if r.URL.Path == "/api/voice-links" {
+			limit = 32768
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(&input); err != nil {
 			http.Error(w, "Invalid input", 400)
 			return
 		}

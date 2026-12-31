@@ -51,11 +51,30 @@ type linkDiagnostics struct {
 	Protocol        string   `json:"protocol,omitempty"`
 }
 
+type linkP2P struct {
+	State            string   `json:"state"`
+	Reason           string   `json:"reason"`
+	ElapsedMs        *int     `json:"elapsedMs,omitempty"`
+	IceState         string   `json:"iceState,omitempty"`
+	ConnectionState  string   `json:"connectionState,omitempty"`
+	GatheringState   string   `json:"gatheringState,omitempty"`
+	SignalingState   string   `json:"signalingState,omitempty"`
+	LocalCandidates  []string `json:"localCandidates,omitempty"`
+	RemoteCandidates *int     `json:"remoteCandidates,omitempty"`
+	IceErrorCode     *int     `json:"iceErrorCode,omitempty"`
+	IceErrorCount    *int     `json:"iceErrorCount,omitempty"`
+	PairLocal        string   `json:"pairLocal,omitempty"`
+	PairRemote       string   `json:"pairRemote,omitempty"`
+	PairState        string   `json:"pairState,omitempty"`
+	PairCount        *int     `json:"pairCount,omitempty"`
+}
+
 type linkDirection struct {
 	Route     string           `json:"route"`
 	Attempt   bool             `json:"attempt"`
 	Receiving string           `json:"receiving"`
 	Diag      *linkDiagnostics `json:"diag,omitempty"`
+	P2P       *linkP2P         `json:"p2p,omitempty"`
 }
 
 func boundedMetric(value *float64, min, max float64) *float64 {
@@ -93,6 +112,80 @@ func cleanLinkDiagnostics(d *linkDiagnostics) *linkDiagnostics {
 
 var candidateTypes = map[string]bool{"host": true, "srflx": true, "prflx": true, "relay": true}
 
+var (
+	p2pFailureReasons = map[string]bool{
+		"timeout": true, "ice-failed": true, "ice-disconnected": true, "connection-failed": true, "connection-disconnected": true,
+		"signaling-failed": true, "player-failed": true, "sender-failed": true, "track-ended": true, "track-muted": true,
+		"closed": true, "remote-closed": true, "unknown": true,
+	}
+	p2pSkipReasons = map[string]bool{
+		"disabled-local": true, "mobile": true, "blocked": true, "forced": true, "inactive": true, "not-attempted": true,
+	}
+	p2pIceStates        = map[string]bool{"new": true, "checking": true, "connected": true, "completed": true, "disconnected": true, "failed": true, "closed": true}
+	p2pConnectionStates = map[string]bool{"new": true, "connecting": true, "connected": true, "disconnected": true, "failed": true, "closed": true}
+	p2pGatheringStates  = map[string]bool{"new": true, "gathering": true, "complete": true}
+	p2pSignalingStates  = map[string]bool{"stable": true, "have-local-offer": true, "have-remote-offer": true, "have-local-pranswer": true, "have-remote-pranswer": true, "closed": true}
+	p2pPairStates       = map[string]bool{"new": true, "waiting": true, "in-progress": true, "succeeded": true, "failed": true, "frozen": true}
+)
+
+func boundedInt(value *int, min, max int) *int {
+	if value == nil || *value < min || *value > max {
+		return nil
+	}
+	v := *value
+	return &v
+}
+
+func cleanP2PFailure(p *linkP2P) *linkP2P {
+	if p == nil || (p.State != "failed" && p.State != "skipped") {
+		return nil
+	}
+	if p.State == "failed" && !p2pFailureReasons[p.Reason] {
+		return nil
+	}
+	if p.State == "skipped" && !p2pSkipReasons[p.Reason] {
+		return nil
+	}
+	out := &linkP2P{State: p.State, Reason: p.Reason}
+	if p.State == "skipped" {
+		return out
+	}
+	out.ElapsedMs = boundedInt(p.ElapsedMs, 0, 600000)
+	out.RemoteCandidates = boundedInt(p.RemoteCandidates, 0, 1000)
+	out.IceErrorCode = boundedInt(p.IceErrorCode, 0, 9999)
+	out.IceErrorCount = boundedInt(p.IceErrorCount, 0, 100)
+	out.PairCount = boundedInt(p.PairCount, 0, 1000)
+	if p2pIceStates[p.IceState] {
+		out.IceState = p.IceState
+	}
+	if p2pConnectionStates[p.ConnectionState] {
+		out.ConnectionState = p.ConnectionState
+	}
+	if p2pGatheringStates[p.GatheringState] {
+		out.GatheringState = p.GatheringState
+	}
+	if p2pSignalingStates[p.SignalingState] {
+		out.SignalingState = p.SignalingState
+	}
+	seen := map[string]bool{}
+	for _, candidate := range p.LocalCandidates {
+		if candidateTypes[candidate] && !seen[candidate] && len(out.LocalCandidates) < 4 {
+			out.LocalCandidates = append(out.LocalCandidates, candidate)
+			seen[candidate] = true
+		}
+	}
+	if candidateTypes[p.PairLocal] {
+		out.PairLocal = p.PairLocal
+	}
+	if candidateTypes[p.PairRemote] {
+		out.PairRemote = p.PairRemote
+	}
+	if p2pPairStates[p.PairState] {
+		out.PairState = p.PairState
+	}
+	return out
+}
+
 type linkReport struct {
 	Channel   int                      `json:"channel"`
 	Epoch     uint64                   `json:"epoch"`
@@ -128,6 +221,11 @@ func (a *app) voiceLinks(w http.ResponseWriter, self *session, report *linkRepor
 			link.Diag = cleanLinkDiagnostics(link.Diag)
 		default:
 			link.Diag = nil
+		}
+		if link.Route == "sfu" {
+			link.P2P = cleanP2PFailure(link.P2P)
+		} else {
+			link.P2P = nil
 		}
 		report.Links[id] = link
 	}

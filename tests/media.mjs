@@ -155,6 +155,8 @@ try {
       await expect(graph.locator('.directions')).toContainText('SFU')
       await expect(graph).toContainText('SFU 诊断')
       await expect(graph.locator('.metrics')).toHaveCount(2,{timeout:15000})
+      await expect(graph.locator('.p2p-fail')).toHaveCount(2,{timeout:15000})
+      await expect(graph.locator('.p2p-fail').first()).toContainText('P2P 直连失败')
       if(closer===guest){
         await button(guest,'设置').click()
         await guest.getByLabel('允许 P2P 直连').uncheck()

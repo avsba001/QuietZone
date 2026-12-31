@@ -147,3 +147,59 @@ func TestVoiceLinkDiagnosticsSanitized(t *testing.T) {
 		t.Fatalf("invalid diagnostics were not sanitized: %+v", cleaned)
 	}
 }
+
+func TestVoiceLinkP2PFailureSanitized(t *testing.T) {
+	now := time.Now()
+	guest := &session{member: member{ID: "guest", Channel: 1}}
+	admin := &session{member: member{ID: "owner", Channel: 1, Admin: true}}
+	other := &session{member: member{ID: "other", Channel: 1}}
+	a := &app{maxUsers: 10, sessions: map[string]*session{"g": guest, "a": admin, "o": other}}
+	intp := func(v int) *int { return &v }
+	write := func(s *session, r *linkReport) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.voiceLinks(w, s, r, now)
+		if w.Code != 204 {
+			t.Fatalf("status %d: %s", w.Code, w.Body.String())
+		}
+	}
+	report := &linkReport{Channel: 1, Connected: true, Links: map[string]linkDirection{
+		"owner": {Route: "sfu", Receiving: "quiet", P2P: &linkP2P{
+			State: "failed", Reason: "timeout", ElapsedMs: intp(12000),
+			IceState: "checking", ConnectionState: "connecting", GatheringState: "complete", SignalingState: "stable",
+			LocalCandidates: []string{"host", "srflx", "bogus"}, RemoteCandidates: intp(0),
+			IceErrorCode: intp(701), IceErrorCount: intp(2),
+			PairLocal: "srflx", PairRemote: "host", PairState: "failed", PairCount: intp(3),
+		}},
+	}}
+	write(guest, report)
+	p := guest.linkReport.Links["owner"].P2P
+	if p == nil || p.State != "failed" || p.Reason != "timeout" || p.ElapsedMs == nil || *p.ElapsedMs != 12000 ||
+		p.IceState != "checking" || p.ConnectionState != "connecting" || p.GatheringState != "complete" || p.SignalingState != "stable" ||
+		len(p.LocalCandidates) != 2 || p.LocalCandidates[0] != "host" || p.LocalCandidates[1] != "srflx" ||
+		p.RemoteCandidates == nil || *p.RemoteCandidates != 0 || p.IceErrorCode == nil || *p.IceErrorCode != 701 ||
+		p.IceErrorCount == nil || *p.IceErrorCount != 2 || p.PairLocal != "srflx" || p.PairRemote != "host" || p.PairState != "failed" ||
+		p.PairCount == nil || *p.PairCount != 3 {
+		t.Fatalf("valid P2P failure was not preserved: %+v", p)
+	}
+
+	skipped := &linkReport{Channel: 1, Connected: true, Links: map[string]linkDirection{
+		"owner": {Route: "sfu", Receiving: "quiet", P2P: &linkP2P{State: "skipped", Reason: "disabled-local", ElapsedMs: intp(5)}},
+	}}
+	write(guest, skipped)
+	if p := guest.linkReport.Links["owner"].P2P; p == nil || p.State != "skipped" || p.Reason != "disabled-local" || p.ElapsedMs != nil {
+		t.Fatalf("skipped reason was not sanitized: %+v", p)
+	}
+
+	bad := &linkReport{Channel: 1, Connected: true, Links: map[string]linkDirection{
+		"owner": {Route: "sfu", Receiving: "quiet", P2P: &linkP2P{State: "failed", Reason: "bogus"}},
+		"other": {Route: "p2p", Receiving: "sound", P2P: &linkP2P{State: "failed", Reason: "timeout"}},
+	}}
+	write(guest, bad)
+	if p := guest.linkReport.Links["owner"].P2P; p != nil {
+		t.Fatalf("invalid failure reason was kept: %+v", p)
+	}
+	if p := guest.linkReport.Links["other"].P2P; p != nil {
+		t.Fatalf("p2p failure must only appear on SFU directions: %+v", p)
+	}
+}

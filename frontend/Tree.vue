@@ -5,7 +5,7 @@ import {audio,gate,monitor} from './voice'
 import {denoise,type Model} from './denoise'
 import { mobile, startDirect, type DirectDiagnostics } from './direct'
 import { sampleSfuDiagnostics } from './sfu-stats'
-import type { RateState } from './link-stats'
+import type { P2PFailure, RateState } from './link-stats'
 import { Lock, Plus, Pencil, Trash2, ArrowUp, ArrowDown, Settings2 } from 'lucide-vue-next'
 import { Room, RoomEvent, Track } from 'livekit-client'
 import { Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-vue-next'
@@ -525,10 +525,19 @@ watch([output,outputVolume],()=>document.querySelectorAll<HTMLMediaElement>('aud
 const routes=ref(new Set<string>())
 const pendingDirect=new Set<string>()
 const directDiagnostics=new Map<string,DirectDiagnostics>()
+const directFailures=new Map<string,P2PFailure>()
 const sfuDiagnostics=new Map<string,DirectDiagnostics>()
 const sfuPrevious=new Map<string,RateState>()
 const linkReports=ref<Record<string,LinkReport>>({})
 let reportTimer:number|undefined,reportBusy=false
+function p2pSkipReason():P2PFailure{
+  if(mobile)return {state:'skipped',reason:'mobile'}
+  if(me.value?.blocked)return {state:'skipped',reason:'blocked'}
+  if(me.value?.forced)return {state:'skipped',reason:'forced'}
+  if(!allowDirect.value)return {state:'skipped',reason:'disabled-local'}
+  if(!active.value||audioState.value!=='已连接语音')return {state:'skipped',reason:'inactive'}
+  return {state:'skipped',reason:'not-attempted'}
+}
 async function reportVoiceLinks(){
   const self=me.value,generation=token,epoch=snapshot.value.epoch??0
   if(!self||!snapshot.value.voice||reportBusy||!snapshot.value.members.some(member=>member.admin))return
@@ -543,10 +552,11 @@ async function reportVoiceLinks(){
         .find(p=>p.dataset.peer===peer.id&&!p.muted&&!p.paused)
       if(direct||player||pendingDirect.has(peer.id)){
         const diag=direct?directDiagnostics.get(peer.id):player?sfuDiagnostics.get(peer.id):undefined
+        const p2p=!direct&&player&&!pendingDirect.has(peer.id)?directFailures.get(peer.id)??p2pSkipReason():undefined
         report.links[peer.id]={
           route:direct?'p2p':player?'sfu':'',attempt:pendingDirect.has(peer.id)&&!direct,
           receiving:player?speaking.value.has(player)?'sound':player.readyState>=2?'quiet':'waiting':'waiting',
-          ...(diag?{diag}:{})
+          ...(diag?{diag}:{}),...(p2p?{p2p}:{})
         }
       }
     }
@@ -566,7 +576,7 @@ function syncDirect(){
   if(!room||!me.value||mobile||me.value.forced||me.value.blocked||!allowDirect.value||audioState.value!=='已连接语音')return
   const track=room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack
   if(track?.readyState==='live'){
-    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value,dispose,syncPlayback,pendingDirect,directDiagnostics)}catch{/* SFU remains subscribed */}
+    try{stopDirect=startDirect(room,token,me.value.channel,track,routes.value,setOutput,profile.value,dispose,syncPlayback,pendingDirect,directDiagnostics,directFailures)}catch{/* SFU remains subscribed */}
   }
 }
 watch([allowDirect,()=>me.value?.blocked],syncDirect)
@@ -606,7 +616,7 @@ function hangup(keepProcessing=false) {
   if(!keepProcessing||warmTrack?.readyState!=='live')stopProcessing()
   else {sendTrack?.stop();sendTrack=undefined}
   stopDirect?.();stopDirect=undefined
-  directDiagnostics.clear();sfuDiagnostics.clear();sfuPrevious.clear()
+  directDiagnostics.clear();directFailures.clear();sfuDiagnostics.clear();sfuPrevious.clear()
   const previous = room
   room = undefined
   active.value = false
