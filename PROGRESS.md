@@ -1,5 +1,27 @@
 # 验证进度 · 2026-12-31
 
+## 2026-12-31 · 多标签页自动接管、语音恢复与解除闭麦提示
+
+- 用户反馈：语音时不时被禁用、必须刷新浏览器才能恢复；管理员曾 2–3 次强制闭麦并解除尝试恢复。
+- 排查结论：
+  - 正式 SFU 日志中 13:24 的连续 participant remove 对应管理员手动强制闭麦/解除；复现脚本连续 3 轮强制闭麦→解除，每次 guest 均保持「已连接语音」并可点击「取消静音」恢复发言，解除后保持手动静音是既有防误开麦设计（日志中 audio track 随后重新发布）。
+  - 同浏览器双标签页稳定复现：标签1被标签2接管事件 WebSocket 后收到 4002，立即 `hangup()` 并显示“未连接语音 / 请刷新本页接管”，不刷新无法恢复——与“必须刷新”一致；共享 30 天登录后更常见。
+  - 另见一次 Edge 118 成员被 SFU 服务端移除后未重连；本次增加非主动断线的自动重试与标签恢复处理。
+- 代码改动（commit `1845320`，分支 `fix/multitab-voice`，已合并 main）：
+  - `frontend/Tree.vue`：localStorage 租约 `quietzone.tabLeader`（每 1.5–2s 续租、9s 过期）+ BroadcastChannel/storage 事件协调标签页；仅 leader 持有 `/api/events` 与语音。新标签/获焦/可见/指针操作的标签自动 `takeOverTab()` 并连接事件与语音；原 leader 收到 claim 或租约失效后 `stepDownTab()`（hangup + closeEvents）进入待命，显示页脚「此页待命（另一个标签页使用中）」、聊天区提示与「在此页继续」按钮；待命页不连 WS/语音，不重复占用成员。
+  - `pagehide` 释放租约并断开语音/事件；`pageshow`（persisted）刷新会话后重新申领；占用页关闭后，可见待命页在下一次 tick/释放消息后自动接管；4002 仅作协调失败兜底（先释放自己的旧租约并进入待命），不再要求刷新。
+  - `voicePaused` 区分主动「断开语音」与自动恢复；LiveKit 非主动断线在 hangup 后延迟 1.5s 自动重试一次；标签恢复可见时重连事件/语音并恢复 AudioContext。
+  - 管理员解除闭麦时页脚提示「管理员已解除闭麦，请点击『取消静音』恢复发言」；点取消静音、再次闭麦、退出时清除提示；保持原有不自动开麦策略。
+  - `tests/channels.mjs`：admin/guest 改用显式 `browser.newContext()`；新增同 context 双标签页测试（新标签页自动登录并接管、旧页待命、切回旧页恢复、关闭占用页自动接管、成员数不重复、聊天仍经 Cookie 鉴权）。
+- 本地验证：`npm run build`、`go test ./...`、`tests/channels.mjs` 通过（channels 全流程包含新多标签页测试）。
+- CI：容器 run [52992050200](https://github.com/avsba001/QuietZone/actions/runs/52992050200) 成功（包含 `tests/media.mjs`）；TS3 工作流 run [52992050124](https://github.com/avsba001/QuietZone/actions/runs/52992050124) 中 `ts3-ui` 失败（TS3 反洪泛 `3329`，伴随 bridge cleanup fetch failed），其余 9 job 通过；该失败不在本次前端改动路径，需重跑确认。
+- 正式发布：镜像 `sha-1845320badc502b4d4fbce13363dc3dfdf6a02c6` 已发布（quietzone digest `sha256:53ea724a3a1306b12df2ea49226386046065a65232395481f10a9879f5348624`，bridge digest `sha256:ac233b0355960fb7c8d4004c7c8577182ba41d04a1fedfae38e31835baa9405c`），通过镜像源拉取并核对 digest 后部署；部署前备份 `/opt/quietzone/backups/before-multitab-voice-release.kjgyow`（SQLite integrity ok，SHA256SUMS 通过）；sfu/stun 容器未替换。
+- 正式环境验证（headless Chromium，fake mic，真实 LiveKit/SFU）：
+  - 同浏览器双标签页：tab1 连接语音 → tab2 自动恢复登录并接管语音、tab1 显示「此页待命」及「在此页继续」、成员数仍 1 → 切回 tab1 后无需刷新恢复语音、tab2 待命 → tab2 占用时关闭，tab1 自动恢复语音，成员数始终 1。PASSED。
+  - 重跑 3 轮管理员强制闭麦/解除：每轮解除后页脚出现「管理员已解除闭麦，请点击『取消静音』恢复发言」，点击取消静音立即恢复；PASSED。
+  - 测试后 5 服务 running、成员 0、`check.sh` 退出 0、备份校验通过；bridge 启动日志出现两次 `invalid parameter size (code 1541)` 后自动恢复，smoke 四个频道映射正常。
+- 未验证/边界：bfcache `pageshow` 恢复与 LiveKit 非主动断线 1.5s 重试只经过代码/构建验证，未做专门故障注入；真实耳机听感未验证；多标签页同一时刻仅一个标签持有事件/语音。若用户仍遇到语音禁用，需要查看页脚是“待命”、需点击「取消静音」、还是麦克风权限/设备错误。TS3 工作流本次失败待重跑。
+
 ## 2026-12-31 · SFU 回退时显示 P2P 直连失败诊断
 
 - 需求补充：SFU 转发的连线补上 P2P 直连失败的诊断信息。

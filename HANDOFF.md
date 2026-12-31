@@ -94,9 +94,20 @@ Go 服务和 Vue 频道树是唯一应用入口。frontend/room.css 仍由 tree.
 - 无有效内存会话的 `/api/tree` 会验证 `qz_remember`：有效则复用同 member ID 的在线会话，或新建同 ID/角色/偏好会话并签发新的 `qz_session`；因此关闭浏览器、45 秒内存会话过期或 QuietZone 重启后，30 天内重新打开页面会自动恢复同一成员和权限（30 天从登录时固定计算，重新加入可续期）。事件的 4001 过期路径刷新并重连；`/api/leave` 撤销会话、`login_tokens` 记录并清除两个 Cookie。修改 `QZ_ADMIN`/`QZ_PIN` 会使绑定旧凭据的持久登录失效。
 - REST（`/api/*`）、`/api/events` 与 `/api/direct` 接受 Cookie 鉴权；`Authorization: Bearer` 仍优先，兼容旧客户端。事件 WebSocket 首帧发送空 token 时回退 Cookie；同会话被新 WebSocket 接管时旧连接收到关闭码 4002。
 - `frontend/Tree.vue`：`refresh()` 通过 Cookie 返回的 `self` 恢复登录；首次挂载发现会话后连接事件；`pagehide` 只断开语音/事件，不再调用 `/api/leave`；4001 过期后刷新并重连；显式「退出」仍调用 `/api/leave` 撤销会话并由服务端清除两个 Cookie。刷新强制重新连接 WebSocket，聊天记录仍不保留。
-- 限制：同一浏览器多标签页共享登录，后连接标签接管，旧页收到 4002 后提示刷新接管且不自动重连；30 天持久登录是管理员/访客口令级别的凭据，共享浏览器请取消勾选。多标签接管浏览器自动化和真实设备听感仍未验证。
+- 多标签页（2026-12-31）：localStorage 租约（`quietzone.tabLeader`，心跳 2s、9s 过期）+ BroadcastChannel 协调；前台/获焦/点击的标签自动接管事件与语音，原标签进入待命（页脚「此页待命」、聊天区提示与「在此页继续」按钮）；待命页不持有 WS/语音；pagehide 释放租约，pageshow（bfcache）刷新后重新申领；占用页关闭后可见待命页自动接管；4002 仅作兜底并转为待命，不再提示刷新。详见本节后文「多标签页接管与语音恢复」。
+- 限制：同一浏览器多标签页共享登录且同一时刻只有一个标签持有事件/语音；30 天持久登录是管理员/访客口令级别的凭据，共享浏览器请取消勾选。bfcache 与 LiveKit 非主动断线重试未做专门故障注入，真实设备听感仍未验证。
 - 本地验证：`go vet ./...`、`go test ./...`、`npm ci`、`npm run build`、`tests/check.sh`、`tests/channels.mjs`、`npm test --prefix bridge/ts3` 全部通过。`session_cookie_test.go` 覆盖会话恢复、退出/失效清除、45 秒过期、Bearer 优先、纯 HTTP 与代理 Secure、直连信令 Cookie；`session_remember_test.go` 覆盖 30 天 Cookie 属性、关闭会话/服务重启后恢复同成员/偏好/权限、退出清除、凭据轮换失效、取消勾选清除和过期拒绝。`tests/channels.mjs` 增加默认勾选断言、`qz_remember` 属性、清除会话 Cookie 后用持久登录恢复同成员及退出同时清除两个 Cookie。
 - 发布与正式验证（commit `c2577e4`）：main 容器 run [52664605852](https://github.com/avsba001/QuietZone/actions/runs/52664605852)、TS3 run [52664605904](https://github.com/avsba001/QuietZone/actions/runs/52664605904) 成功；`sha-c2577e4ed3a2eec7ef4744a1b937991eb3c2bcdd` 镜像已发布（quietzone `sha256:72230d…`、bridge `sha256:8dfe9e…`）并部署到正式测试实例，切换前备份 `/opt/quietzone/backups/before-remember-login-release.Outd7L`。正式 HTTPS 验证登录默认勾选、`qz_remember` 的 HttpOnly/Secure/SameSite=Strict/Path=/ 和 30 天有效期；关闭页面等待 47 秒让内存会话过期后重新打开，恢复同一管理员成员（`admin:true`）与偏好并签发新 `qz_session`，Cookie 鉴权聊天正常；退出后两个 Cookie 均清除；测试后成员 0、5 服务 running、`check.sh` 通过、备份校验通过。
+
+## 多标签页接管与语音恢复 · 2026-12-31
+
+- 现象与排查：用户反馈语音有时被禁用、必须刷新浏览器；管理员曾多次强制闭麦/解除试图恢复。正式 SFU 日志与浏览器复现确认：①同一浏览器两个标签页共享 30 天登录，后连接标签接管事件 WebSocket，旧标签收到 4002 后挂断语音并停在“未连接语音”，必须刷新；②管理员解除闭麦后按设计保持手动静音（按钮「取消静音」），点击即可恢复，连续 3 次实测正常；③日志另见一次 Edge 118 被服务端移除后未自动重连。多标签页是稳定复现、确实必须刷新才能恢复的路径。
+- 修复（commit `1845320`）：`frontend/Tree.vue` 用 localStorage 租约 + BroadcastChannel 协调标签页，只有当前标签持有事件 WS 与语音。新标签/切回/点击的标签自动接管（原标签 hangup 并待命）；待命页显示页脚状态、聊天提示与「在此页继续」按钮，不重复占用成员。`pagehide` 释放租约、`pageshow` 刷新后重新申领；占用页关闭后可见待命页自动接管。`voicePaused` 区分主动断开；LiveKit 非主动断开后延迟 1.5s 重试一次；标签恢复可见时重连事件、语音与 AudioContext。4002 仅作兜底，转为待命。
+- 管理员解除闭麦后页脚显示「管理员已解除闭麦，请点击『取消静音』恢复发言」；取消静音/再次闭麦/退出时清除。保持原有防误开麦策略，不自动开麦。
+- 验证：本地 `npm run build`、`go test ./...`、`tests/channels.mjs`（新增同 context 多标签页：tab2 打开接管、切回旧页、关闭占用页自动接管、成员不重复）通过。容器 CI run [52992050200](https://github.com/avsba001/QuietZone/actions/runs/52992050200) 成功（含 `tests/media.mjs`）；TS3 工作流 run [52992050124](https://github.com/avsba001/QuietZone/actions/runs/52992050124) 的 `ts3-ui` 因 TS3 反洪泛 3329 失败，其余 9 job 通过（失败点不在前端改动）。
+- 正式环境验证（`sha-1845320badc502b4d4fbce13363dc3dfdf6a02c6`，备份 `/opt/quietzone/backups/before-multitab-voice-release.kjgyow`）：同浏览器双标签管理员：标签1已连接语音 → 标签2自动恢复并接管、标签1待命、成员数仍 1 → 切回标签1无需刷新恢复语音、标签2待命 → 标签2占用时关闭，标签1自动恢复语音，全程成员数 1，PASSED。重跑 3 轮强制闭麦/解除：解除后页脚提示取消静音，点击后立即恢复。测试后 5 服务 running、成员 0、`check.sh` 退出 0、备份校验通过；bridge 启动日志两次 `1541` 后恢复，smoke 通过。
+- 未验证/边界：bfcache `pageshow` 恢复、LiveKit 非主动断线的 1.5s 重试只有构建与代码路径验证，未做专门故障注入；真实耳机听感仍未验证；TS3 工作流需重跑确认。
+
 
 ## 加入与语音连接 · 2026-12-14
 
