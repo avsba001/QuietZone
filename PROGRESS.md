@@ -1,5 +1,24 @@
 # 验证进度 · 2026-12-31
 
+## 2026-12-31 · SFU 回退时显示 P2P 直连失败诊断
+
+- 需求补充：SFU 转发的连线补上 P2P 直连失败的诊断信息。
+- 实现（commit `e1014de`，分支 `feat/p2p-failure-diagnostics`，已合并 main）：
+  - `direct.ts` 记录每次直连尝试：开始时间、本地已收集候选类型、远端候选数量、STUN/TURN 候选错误码/次数；把超时拆为 `timeout`，并把 ICE/连接/候选收集/信令状态、SDP 协商失败、播放失败、发送初始化失败、音轨结束/静音、连接关闭、对端关闭等作为失败原因。失败时最多等待 500ms 取 `getStats()`，选优先级最高的候选对（failed > in-progress > waiting > frozen > succeeded）记录候选对类型与状态及候选对数量。只采集类型/状态/计数，不保存 IP、端口、STUN/TURN URL 或错误文本。
+  - `Tree.vue` 为 SFU 方向附带本端 `p2p` 结果：有失败记录用失败快照；否则按本端状态给出未尝试原因（`disabled-local`、`mobile`、`blocked`、`forced`、`inactive`、`not-attempted`）。直连成功后清除失败记录。
+  - 服务端 `linkP2P`/`cleanP2PFailure` 只允许 SFU 方向附带 p2p 结果，校验 state/reason 白名单、数值范围、ICE/连接/收集/信令/候选对状态枚举和候选类型；`/api/voice-links` 请求体上限从 4 KiB 提高到 32 KiB，避免多成员报告超限。
+  - `VoiceLinks.vue` 在每个 SFU 方向显示「P2P 直连失败」或「P2P 未尝试」及摘要：原因、耗时、ICE/连接/收集状态、本地候选类型、远端候选数量、STUN/TURN 错误码、失败候选对类型/状态。P2P 直连方向不显示此块。
+  - `link_report_test.go` 新增 `TestVoiceLinkP2PFailureSanitized`；`tests/media.mjs` 在直连断开回退 SFU 后断言两方向出现「P2P 直连失败」块。
+- 本地验证：`go vet ./...`、`go test ./...`、`npm run build`、`tests/channels.mjs` 通过（本地 Windows `tests/media.mjs` 仍因 LiveKit Windows 基线音频超时未完成，容器 CI 已运行）。
+- CI：main 容器 run [52886230510](https://github.com/avsba001/QuietZone/actions/runs/52886230510) 与 TS3 run [52886230449](https://github.com/avsba001/QuietZone/actions/runs/52886230449) 均成功。GHCR `sha-e1014de3646ed46b754bd16d7d9de30f56b5f705` 发布：`quietzone` digest `sha256:319d7669ff86e66e6eb56c5a6cacd804e36d7b3fa1e017bb962d4246f5563d41`，`quietzone-ts3-bridge` digest `sha256:c7756dabefcf0fe0b935169e6862f51473f19c54bd4d704a6dfa175000f6688a`。
+- 正式测试实例：确认无在线成员后拉取并核对 digest；备份 `/opt/quietzone/backups/before-p2p-failure-release.kiOcW7`（SQLite integrity ok、SHA256SUMS 通过）；部署 `sha-e1014de…`，`lab`/`ts3-bridge` 重建，`sfu`/`stun` 容器 ID 未变。
+- 正式 HTTPS 验证（fake mic）：
+  - **强制关闭直连后回退 SFU**：点击 SFU 连线，两方向均出现「P2P 直连失败」；实测摘要为「对端关闭了直连尝试 · 0.1 秒 · ICE connected · 收集 complete · 本地候选 host/srflx · 远端候选 2 · 候选对 host↔host(waiting)」与「直连音轨结束 · 0.1 秒 · ICE closed · 收集 complete · 本地候选 host · 远端候选 3」；同时 SFU 指标仍显示（RTT 23/21 ms、抖动 4.0/3.0 ms、丢包 0.7%/0.0%、76/76 kbps，候选路径 `prflx ↔ host · TCP` / `srflx ↔ prflx · UDP`）。
+  - **本端关闭 P2P 后纯 SFU**：两方向显示「P2P 未尝试 · 本端已关闭 P2P 直连」；SFU 指标正常。
+  - **P2P 成功回归**：直连线诊断正常显示（RTT `<1`/`<1` ms、抖动 3.0/2.0 ms、丢包 0.0%、30/28 kbps、`host ↔ host · UDP`），且直连方向不出现 P2P 失败块。
+  - 测试后：5 服务 running、QZ 成员 0、`check.sh` 退出 0、部署备份 SHA256SUMS 通过。
+- 限制：P2P 失败诊断来自本端浏览器的尝试过程，只记录首个触发失败的原因；例如主动关闭连接会显示 `closed`/`track-ended`/`remote-closed`，不是网络根因；候选对统计以浏览器报告为准，可能没有失败候选对；无 IP/端口/服务器地址/错误文本，不能据此判断 NAT 类型或对端内网；纯 SFU 因本端或对端关闭 P2P 时只能显示未尝试或对端关闭；不保存历史。
+
 ## 2026-12-31 · SFU 转发链路诊断与纯 SFU 连线默认显示
 
 - 需求补充：2 个经 SFU 转发的用户，在管理员「语音连接」界面点击连线也要看到诊断信息。
